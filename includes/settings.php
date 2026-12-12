@@ -23,6 +23,8 @@ const SETTINGS_DEFAULTS = [
     // Retensi: revisi per entri & umur Trash sebelum dihapus permanen (hari).
     'revision_limit' => '20',
     'trash_retention_days' => '30',
+    // Backup otomatis harian oleh cron (1 = aktif).
+    'backup_daily' => '1',
     // Default: GitHub Releases project ini. Bisa diganti manifest kustom atau
     // dikosongkan untuk menonaktifkan. Repo harus publik & release punya .zip.
     'update_url' => 'https://api.github.com/repos/stefanusade/ringan-cms/releases/latest',

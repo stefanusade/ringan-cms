@@ -82,6 +82,7 @@ $admin_routes = [
     '/admin/entries/delete' => 'admin/entries/delete.php',
     '/admin/entries/bulk' => 'admin/entries/bulk.php',
     '/admin/entries/quick-edit' => 'admin/entries/quick-edit.php',
+    '/admin/cron' => 'admin/cron.php',
     '/admin/import' => 'admin/import/index.php',
     '/admin/import/run' => 'admin/import/run.php',
     '/admin/import/zip' => 'admin/import/zip.php',

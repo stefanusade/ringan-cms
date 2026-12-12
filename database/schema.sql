@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS content_entries (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   content_type_id INT UNSIGNED NOT NULL,
   status ENUM('draft','published','archived','trash') NOT NULL DEFAULT 'draft',
+  publish_at DATETIME NULL,
   slug VARCHAR(190) NULL,
   data JSON NOT NULL,
   created_by INT UNSIGNED NULL,
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS content_entries (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_ce_ct_slug (content_type_id, slug),
   KEY idx_ce_ct_status (content_type_id, status),
+  KEY idx_ce_publish_due (status, publish_at),
   CONSTRAINT fk_ce_content_type FOREIGN KEY (content_type_id) REFERENCES content_types(id) ON DELETE CASCADE,
   CONSTRAINT fk_ce_created_by FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

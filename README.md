@@ -856,6 +856,52 @@ Untuk situs besar, jangan selalu full rebuild:
 8. Klik **Kirim Tes**, pastikan HTTP 200 dan log `delivered`.
 9. Publish satu entry, pastikan build berjalan dan halaman baru muncul tanpa downtime.
 
+## Cron & pekerjaan periodik
+
+Tidak ada daemon dan tidak ada worker latar. Semua pekerjaan periodik ada di
+**satu** file CLI: `bin/cron.php`.
+
+```bash
+# crontab -e — jalankan tiap menit
+* * * * * php /path/ke/ringan-cms/bin/cron.php >> /path/ke/ringan-cms/storage/logs/cron.log 2>&1
+```
+
+| Job | Yang dikerjakan |
+|---|---|
+| `publish_due` | draft dengan `publish_at <= sekarang` → `published` + webhook `entry.published`. Bila field wajib kosong → `archived` (tidak terbit setengah jadi). |
+| `webhook_retry` | kirim ulang antrean webhook yang gagal (maks 20 per jalan). |
+| `trash_purge` | hapus permanen entri Trash lebih tua dari `trash_retention_days` (default 30). |
+| `revision_trim` | sisakan `revision_limit` revisi terbaru per entri (default 20). |
+| `rate_log_cleanup` | hapus `api_rate_log` & `login_attempts` lebih tua dari 24 jam. |
+| `backup_daily` | backup database harian + rotasi 7 harian & 4 mingguan. |
+
+Opsi: `--no-backup` (lewati backup), `--only=job` (satu job saja), `--help`.
+Dua cron tidak bisa berjalan bersamaan: lock file `storage/tmp/cron.lock`
+(lock lebih tua dari 1 jam dianggap basi dan diambil alih).
+
+**Tanpa crontab (shared hosting).** Tambahkan `CRON_TOKEN` acak di `.env`, lalu
+panggil dari cron layanan hosting atau uptime monitor:
+
+```bash
+curl -s "https://cms.example.com/admin/cron?token=$CRON_TOKEN"
+```
+
+Endpoint itu menerima **GET saja**, hanya superadmin yang login atau token yang
+cocok (`hash_equals()`), mengembalikan JSON ringkasan, `429` bila cron lain
+masih berjalan, dan dicatat di audit log. Bila `CRON_TOKEN` kosong, akses token
+dimatikan (hanya sesi superadmin).
+
+### Jadwal terbit
+
+- Form entri punya input **Jadwalkan Terbit** (`datetime-local`). Entri tetap
+  berstatus `draft` — jadi API publik tidak pernah melihatnya — sampai cron
+  menerbitkannya.
+- `publish_at` juga diterima di API: `POST/PATCH/PUT` body
+  `{"publish_at":"2026-12-31T08:00:00+07:00"}` (ISO 8601, hanya scope
+  `read_write`). Kirim `null`/string kosong untuk membatalkan jadwal.
+- Setelah terbit, `publish_at` dikosongkan; daftar entri menampilkan badge
+  **terjadwal** + waktunya.
+
 ## Pembaruan
 
 - Menu **Updates** di dashboard menampilkan versi terbaru (cache 6 jam) dan

@@ -21,6 +21,7 @@ require_once APP_ROOT . '/includes/upload.php';
 require_once APP_ROOT . '/includes/audit_log.php';
 require_once APP_ROOT . '/includes/webhooks.php';
 require_once APP_ROOT . '/includes/taxonomies.php';
+require_once APP_ROOT . '/includes/scheduler.php';
 require_once APP_ROOT . '/admin/partials/header.php';
 require_once APP_ROOT . '/admin/partials/footer.php';
 
@@ -44,6 +45,7 @@ $errors = [];
 $form_data = [];
 $form_status = 'draft';
 $form_slug = '';
+$form_publish_at = '';
 $upload_errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -60,6 +62,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $form_status = 'draft';
     }
     $form_slug = sanitize_text($_POST['slug'] ?? '');
+    $form_publish_at = sanitize_text($_POST['publish_at'] ?? '');
+    $publish_at_value = publish_at_normalize($form_publish_at);
+    if ($form_publish_at !== '' && $publish_at_value === null) {
+        $errors['publish_at'] = ['Jadwal terbit tidak valid (format: tanggal dan jam).'];
+    }
 
     $payload = [];
     foreach ($fields as $field) {
@@ -155,6 +162,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($errors === []) {
         $slug = entry_slug_prepare($ct_id, $form_slug, $result['data'], $fields, $ct);
         $entry_id = create_entry($ct_id, $result['data'], $form_status, (int) $user['id'], $slug);
+        // Jadwal hanya berlaku untuk draft; entri published tidak perlu jadwal.
+        set_entry_publish_at($entry_id, $form_status === 'draft' ? $publish_at_value : null);
         $all_term_ids = [];
         foreach ($term_ids_by_tax as $ids) {
             $all_term_ids = array_merge($all_term_ids, $ids);
@@ -235,6 +244,13 @@ admin_header('Tambah Entri: ' . $ct['label'], 'entries');
     </select>
     <small class="hint">Field bertanda * (wajib) hanya dicek saat status bukan <em>draft</em> — entri draft bisa disimpan meski field wajib kosong.</small>
   </div>
+  <?php if (schedule_supported()): ?>
+  <div class="form-group">
+    <label for="publish_at">Jadwalkan Terbit (opsional)</label>
+    <input type="datetime-local" id="publish_at" name="publish_at" value="<?= e($form_publish_at) ?>">
+    <small class="hint">Entri tetap <em>draft</em> sampai waktu ini lewat; cron akan menerbitkannya. Diabaikan bila status bukan draft.</small>
+  </div>
+  <?php endif; ?>
   <button type="submit" class="btn btn-primary">Simpan Entri</button>
   <a class="btn" href="<?= e(admin_url('entries?content_type=' . $ct_id)) ?>">Batal</a>
 </form>

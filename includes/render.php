@@ -197,6 +197,20 @@ function status_badge(string $status): string
     return '<span class="badge ' . e($class) . '">' . e($status) . '</span>';
 }
 
+/**
+ * Badge status + penanda "Terjadwal" untuk draft yang punya publish_at.
+ */
+function entry_status_badge(array $entry): string
+{
+    $badge = status_badge((string) $entry['status']);
+    $publish_at = (string) ($entry['publish_at'] ?? '');
+    if ($publish_at !== '' && (string) $entry['status'] === 'draft') {
+        $badge .= ' <span class="badge scheduled" title="Terbit otomatis pada ' . e($publish_at) . '">terjadwal '
+            . e(date('d/m H:i', (int) strtotime($publish_at))) . '</span>';
+    }
+    return $badge;
+}
+
 function role_badge(string $role): string
 {
     $class = in_array($role, ['superadmin', 'editor', 'viewer'], true) ? $role : '';

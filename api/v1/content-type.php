@@ -13,6 +13,7 @@ require_once dirname(__DIR__, 2) . '/includes/content_types.php';
 require_once dirname(__DIR__, 2) . '/includes/content_entries.php';
 require_once dirname(__DIR__, 2) . '/includes/slug.php';
 require_once dirname(__DIR__, 2) . '/includes/preview.php';
+require_once dirname(__DIR__, 2) . '/includes/scheduler.php';
 require_once dirname(__DIR__, 2) . '/includes/upload.php';
 require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
 require_once dirname(__DIR__, 2) . '/includes/taxonomies.php';
@@ -90,6 +91,7 @@ function api_entry_payload(array $entry): array
         'id' => (int) $entry['id'],
         'slug' => $slug !== '' ? $slug : null,
         'status' => $entry['status'],
+        'publish_at' => $entry['publish_at'] ?? null,
         'created_at' => $entry['created_at'],
         'updated_at' => $entry['updated_at'],
         'fields' => decode_entry_data($entry),
@@ -199,6 +201,31 @@ function api_resolve_terms(array $body, array $ct): array
  * Proses payload: tangani image/file (path relatif atau data URI base64)
  * lalu kembalikan payload siap divalidasi.
  */
+/**
+ * Ambil & validasi `publish_at` dari body (ISO 8601 / datetime-local).
+ * Mengembalikan [bool $present, ?string $value].
+ *
+ * @return array{0:bool,1:?string}
+ */
+function api_publish_at_from_body(array $body): array
+{
+    if (!array_key_exists('publish_at', $body)) {
+        return [false, null];
+    }
+    $raw = $body['publish_at'];
+    if ($raw === null || $raw === '') {
+        return [true, null];
+    }
+    if (!is_string($raw)) {
+        json_error('validation_error', 'publish_at harus berupa string ISO 8601.', 400);
+    }
+    $value = publish_at_normalize($raw);
+    if ($value === null) {
+        json_error('validation_error', 'publish_at tidak valid (contoh: 2026-12-31T08:00:00Z).', 400);
+    }
+    return [true, $value];
+}
+
 function api_prepare_payload(array $body, array $fields): array
 {
     $payload = [];
@@ -332,6 +359,10 @@ function handle_api_post(array $ct): void
 
     // created_by = NULL bila dibuat via API key (bukan user login) — kolom FK nullable.
     $entry_id = create_entry((int) $ct['id'], $result['data'], $status, $GLOBALS['api_user_id'] ?? null, $slug);
+    [$has_publish_at, $publish_at] = api_publish_at_from_body($body);
+    if ($has_publish_at) {
+        set_entry_publish_at($entry_id, $status === 'draft' ? $publish_at : null);
+    }
     set_entry_terms($entry_id, $all_term_ids);
     log_audit('api_create_entry', 'content_entries', (string) $entry_id, $GLOBALS['api_user_id'] ?? null);
     if ($status === 'published') {
@@ -381,6 +412,12 @@ function handle_api_put(array $ct, ?int $id, bool $partial): void
     }
 
     update_entry($id, $clean, $status, $slug_arg);
+    [$has_publish_at, $publish_at] = api_publish_at_from_body($body);
+    if ($has_publish_at) {
+        set_entry_publish_at($id, $status === 'draft' ? $publish_at : null);
+    } elseif ($status !== 'draft') {
+        set_entry_publish_at($id, null);
+    }
     if (array_key_exists('terms', $body)) {
         set_entry_terms($id, api_resolve_terms($body, $ct));
     }

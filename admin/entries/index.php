@@ -161,7 +161,7 @@ if ($result['items'] === []) {
             . '<td>' . entry_preview($entry, $fields)
             . ($entry_slug !== '' ? '<br><code class="muted">/' . e($entry_slug) . '</code>' : '')
             . '</td>'
-            . '<td>' . status_badge($entry['status']) . '</td>'
+            . '<td>' . entry_status_badge($entry) . '</td>'
             . '<td>' . e($entry['updated_at']) . '</td>'
             . '<td class="actions">' . $actions . '</td></tr>';
 

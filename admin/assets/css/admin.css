@@ -116,6 +116,7 @@ a:hover { text-decoration: underline; }
 .badge.draft { background: #fef9c3; color: #854d0e; }
 .badge.archived { background: #f3f4f6; color: #4b5563; }
 .badge.trash { background: #fee2e2; color: #991b1b; }
+.badge.scheduled { background: #e0e7ff; color: #3730a3; }
 .badge.superadmin { background: #fee2e2; color: #991b1b; }
 .badge.editor { background: #dbeafe; color: #1e40af; }
 .badge.viewer { background: #e5e7eb; color: #374151; }
