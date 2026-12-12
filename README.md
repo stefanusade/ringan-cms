@@ -380,6 +380,39 @@ curl -X POST -H "X-API-Key: rcm_xxx" \
 - Audit log untuk aksi sensitif (login, user, content type, field, entry, API key).
 - Error di log ke `storage/logs/`, tidak pernah ditampilkan ke user.
 
+## Keamanan akun: 2FA & reset password
+
+**2FA (TOTP).** Menu **Akun Saya → Kelola 2FA**. Secret ditampilkan sebagai
+base32 berkelompok + URI `otpauth://` untuk dimasukkan manual ke aplikasi
+authenticator (tidak ada library QR). 2FA baru aktif setelah satu kode
+dikonfirmasi. Login menjadi dua langkah: password → kode 6 digit.
+
+- 8 **recovery code** dibuat saat aktivasi dan ditampilkan **sekali**; yang
+  disimpan hanya hash Argon2id, dan setiap kode hangus setelah dipakai.
+- Kode salah ikut menghitung batas percobaan login (`LOGIN_MAX_ATTEMPTS`).
+- Mematikan 2FA / membuat ulang recovery code wajib konfirmasi password.
+- Kehilangan perangkat? Superadmin menjalankan
+  `php bin/user.php disable-2fa --email=user@contoh.com`.
+
+**Reset password tanpa SMTP.** Dua jalur:
+
+```bash
+# 1) CLI — password acak dicetak ke terminal, akun wajib ganti saat login
+php bin/user.php reset-password --email=user@contoh.com
+php bin/user.php reset-password --email=user@contoh.com --password=PilihanSendiri123
+
+# 2) Admin — Users → Edit → "Buat Tautan Reset Password"
+#    Tautan tampil sekali, berlaku 30 menit, hangus setelah dipakai.
+```
+
+Tautan mengarah ke `/admin/reset-password?token=…`. Database hanya menyimpan
+SHA-256 token (`users.reset_token_hash` + `reset_expires_at`). Setelah reset
+lewat CLI/admin, `must_change_password = 1` dan dashboard memaksa ganti password
+sebelum halaman lain bisa dibuka.
+
+**CLI user lain:** `php bin/user.php list`, `php bin/user.php create --username=…
+--email=… --role=editor`.
+
 ## Role
 
 | Aksi                        | superadmin | editor | viewer |

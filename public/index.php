@@ -102,6 +102,9 @@ $admin_routes = [
     '/admin/settings/webhooks' => 'admin/settings/webhooks.php',
     '/admin/settings/backup' => 'admin/settings/backup.php',
     '/admin/audit' => 'admin/audit/index.php',
+    '/admin/account/password' => 'admin/account/password.php',
+    '/admin/account/security' => 'admin/account/security.php',
+    '/admin/reset-password' => 'admin/reset-password.php',
     '/admin/updates' => 'admin/updates/index.php',
 ];
 

@@ -14,6 +14,7 @@ require_once APP_ROOT . '/includes/auth.php';
 require_once APP_ROOT . '/includes/permissions.php';
 require_once APP_ROOT . '/includes/response.php';
 require_once APP_ROOT . '/includes/audit_log.php';
+require_once APP_ROOT . '/includes/password_reset.php';
 require_once APP_ROOT . '/admin/partials/header.php';
 require_once APP_ROOT . '/admin/partials/footer.php';
 
@@ -31,9 +32,21 @@ if ($target === null) {
 
 $is_self = (int) $target['id'] === (int) $user['id'];
 $errors = [];
+$reset_link = '';
 $form = ['username' => $target['username'], 'email' => $target['email'], 'role' => $target['role'], 'is_active' => (int) $target['is_active']];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reset_link') {
+    require_csrf();
+    $created = password_reset_create_token($id);
+    if ($created['ok']) {
+        $reset_link = admin_url('reset-password?token=' . rawurlencode((string) $created['token']));
+        flash_set('success', 'Tautan reset dibuat. Berlaku sampai ' . $created['expires_at'] . ' dan hanya sekali pakai.');
+    } else {
+        flash_set('error', $created['error']);
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'reset_link') {
     require_csrf();
     $form['username'] = sanitize_text($_POST['username'] ?? '');
     $form['email'] = sanitize_text($_POST['email'] ?? '');
@@ -80,8 +93,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+$totp_enabled = (int) ($target['totp_enabled'] ?? 0) === 1;
+
 admin_header('Edit User: ' . $form['username'], 'users');
 ?>
+<?php if ($reset_link !== ''): ?>
+  <div class="card">
+    <h2 class="section-title">Tautan Reset Password (tampil sekali)</h2>
+    <p class="muted">Kirim tautan ini ke user lewat kanal yang Anda percaya. Tautan berlaku 30 menit dan
+      hangus setelah dipakai. Tidak ada email yang dikirim otomatis.</p>
+    <pre class="code-block"><?= e($reset_link) ?></pre>
+  </div>
+<?php endif; ?>
+
+<div class="card">
+  <h2 class="section-title">Keamanan Akun</h2>
+  <p class="muted">2FA: <strong><?= $totp_enabled ? 'aktif' : 'belum aktif' ?></strong>
+    <?php if ($totp_enabled): ?> · recovery code tersisa <?= (int) totp_recovery_remaining((string) ($target['totp_recovery_hash'] ?? '')) ?><?php endif; ?>
+    <?php if (!empty($target['must_change_password'])): ?> · <span class="badge scheduled">wajib ganti password</span><?php endif; ?>
+  </p>
+  <?php if (user_security_supported()): ?>
+  <form method="post" action="<?= e(admin_url('users/edit?id=' . $id)) ?>" class="inline-form">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="reset_link">
+    <button type="submit" class="btn">Buat Tautan Reset Password</button>
+  </form>
+  <small class="hint">Tanpa SMTP: tautan ditampilkan sekali di sini, lalu Anda kirim manual. Alternatif CLI:
+    <code>php bin/user.php reset-password --email=<?= e($form['email']) ?></code></small>
+  <?php endif; ?>
+</div>
 <form method="post" action="<?= e(admin_url('users/edit?id=' . $id)) ?>" class="card">
   <?= csrf_field() ?>
   <?= render_errors($errors) ?>

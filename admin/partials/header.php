@@ -179,6 +179,7 @@ function admin_header(string $title, string $active = ''): void
       </ul>
     </nav>
     <div class="sidebar-footer">
+      <a class="logout-btn" href="<?= e(admin_url('account/password')) ?>" title="Akun &amp; password"><?= admin_icon('users') ?> <span>Akun Saya</span></a>
       <form method="post" action="<?= e(admin_url('logout')) ?>" class="inline-form">
         <?= csrf_field() ?>
         <button type="submit" class="logout-btn" title="Logout"><?= admin_icon('logout') ?> <span>Logout</span></button>
