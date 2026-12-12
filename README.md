@@ -49,6 +49,12 @@ git archive --format=tar.gz --output=/tmp/ringan-cms.tar.gz HEAD
 stat -c%s /tmp/ringan-cms.tar.gz       # harus < 1000000
 ```
 
+**Tanpa `--prefix`.** Arsip rilis harus berisi file di root zip
+(`config/config.php`, bukan `ringan-cms-2.0.0/config/config.php`) karena updater
+di dashboard mengekstrak lalu mencari `config/config.php` di akar paket. Updater
+2.0.1+ sudah toleran terhadap satu direktori pembungkus, tetapi versi lebih lama
+tidak — jadi tetap rilis tanpa prefix.
+
 ## Fitur
 
 - **Content Type builder** — buat "post type" (slug + label) lalu definisikan

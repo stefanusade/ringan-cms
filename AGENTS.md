@@ -31,6 +31,13 @@ git archive --format=tar.gz --output=/tmp/ringan-cms.tar.gz HEAD
 stat -c%s /tmp/ringan-cms.tar.gz       # harus < 1000000
 ```
 
+**Tanpa `--prefix`.** Arsip rilis harus punya file di root zip
+(`config/config.php`), bukan di dalam satu direktori pembungkus
+(`ringan-cms-x.y.z/config/config.php`). `validate_package()` pada updater
+mencari `config/config.php` relatif terhadap akar paket; updater 2.0.1+ sudah
+menangani satu direktori pembungkus, tapi instalasi lama tidak. Jangan memakai
+`--prefix` saat membangun aset rilis.
+
 ---
 
 ## 1. Ringkasan Project

@@ -280,11 +280,38 @@ function extract_package_safely(string $zip_path, string $dest_dir): bool
     return $code === 0;
 }
 
+/**
+ * Tentukan akar paket di dalam direktori hasil ekstrak.
+ *
+ * Sebagian arsip (mis. "Source code (zip)" GitHub) membungkus semua file dalam
+ * satu direktori, sehingga config/config.php ada di `<wrapper>/config/config.php`.
+ * Fungsi ini mengembalikan direktori wrapper tersebut bila ada, atau $dir apa
+ * adanya untuk arsip yang file-nya langsung di root.
+ */
+function package_root(string $dir): string
+{
+    if (is_file($dir . '/config/config.php')) {
+        return $dir;
+    }
+    $entries = array_values(array_filter(
+        (array) @scandir($dir),
+        static fn($e): bool => $e !== '.' && $e !== '..'
+    ));
+    if (count($entries) === 1 && is_dir($dir . '/' . $entries[0])) {
+        $candidate = $dir . '/' . $entries[0];
+        if (is_file($candidate . '/config/config.php')) {
+            return $candidate;
+        }
+    }
+    return $dir;
+}
+
 function validate_package(string $dir): array
 {
+    $root = package_root($dir);
     $required = ['config/config.php', 'public/index.php', 'includes/'];
     foreach ($required as $r) {
-        if (!file_exists($dir . '/' . $r)) {
+        if (!file_exists($root . '/' . $r)) {
             return ['ok' => false, 'error' => 'Paket tidak valid: ' . $r . ' tidak ditemukan.'];
         }
     }
@@ -296,6 +323,7 @@ function validate_package(string $dir): array
  */
 function apply_package(string $src, string $dest): int
 {
+    $src = package_root($src);
     $count = 0;
     $iterator = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($src, FilesystemIterator::SKIP_DOTS),
