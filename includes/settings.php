@@ -20,6 +20,9 @@ const SETTINGS_DEFAULTS = [
     // Preview entri draft: URL frontend + masa berlaku token (detik).
     'preview_base_url' => '',
     'preview_ttl' => '3600',
+    // Retensi: revisi per entri & umur Trash sebelum dihapus permanen (hari).
+    'revision_limit' => '20',
+    'trash_retention_days' => '30',
     // Default: GitHub Releases project ini. Bisa diganti manifest kustom atau
     // dikosongkan untuk menonaktifkan. Repo harus publik & release punya .zip.
     'update_url' => 'https://api.github.com/repos/stefanusade/ringan-cms/releases/latest',

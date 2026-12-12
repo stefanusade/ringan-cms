@@ -78,6 +78,7 @@ $admin_routes = [
     '/admin/entries' => 'admin/entries/index.php',
     '/admin/entries/create' => 'admin/entries/create.php',
     '/admin/entries/edit' => 'admin/entries/edit.php',
+    '/admin/entries/revisions' => 'admin/entries/revisions.php',
     '/admin/entries/delete' => 'admin/entries/delete.php',
     '/admin/entries/bulk' => 'admin/entries/bulk.php',
     '/admin/entries/quick-edit' => 'admin/entries/quick-edit.php',
@@ -98,6 +99,7 @@ $admin_routes = [
     '/admin/settings' => 'admin/settings/index.php',
     '/admin/settings/media' => 'admin/settings/media.php',
     '/admin/settings/webhooks' => 'admin/settings/webhooks.php',
+    '/admin/settings/backup' => 'admin/settings/backup.php',
     '/admin/updates' => 'admin/updates/index.php',
 ];
 

@@ -17,6 +17,7 @@ require_once APP_ROOT . '/includes/content_types.php';
 require_once APP_ROOT . '/includes/content_entries.php';
 require_once APP_ROOT . '/includes/slug.php';
 require_once APP_ROOT . '/includes/preview.php';
+require_once APP_ROOT . '/includes/revisions.php';
 require_once APP_ROOT . '/includes/render.php';
 require_once APP_ROOT . '/includes/upload.php';
 require_once APP_ROOT . '/includes/audit_log.php';
@@ -190,10 +191,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $preview_url = preview_url_for($entry, $ct);
+$revision_total = revision_count($id);
 
 admin_header('Edit Entri #' . $id . ': ' . $ct['label'], 'entries');
 ?>
 <p class="muted">Content Type: <strong><?= e($ct['label']) ?></strong> — <a href="<?= e(admin_url('entries?content_type=' . $ct_id)) ?>">kembali</a>
+  · <a href="<?= e(admin_url('entries/revisions?id=' . $id . '&content_type=' . $ct_id)) ?>">Riwayat (<?= (int) $revision_total ?>)</a>
   <?php if ($preview_url !== ''): ?>
     · <a class="btn btn-small" href="<?= e($preview_url) ?>" target="_blank" rel="noopener">Preview<?= $form_status !== 'published' ? ' (draft)' : '' ?></a>
     <button type="button" class="btn btn-small" data-copy="<?= e($preview_url) ?>">Copy tautan preview</button>

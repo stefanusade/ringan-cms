@@ -172,11 +172,27 @@ function create_entry(int $content_type_id, array $data, string $status, ?int $c
 /**
  * Perbarui entri. $slug === null → slug lama dipertahankan (stabilitas URL);
  * $slug === '' → slug dikosongkan (NULL).
+ *
+ * Snapshot revisi dibuat di sini (satu titik) sehingga admin, API, quick edit,
+ * dan import semuanya tercakup.
  */
 function update_entry(int $id, array $data, string $status, ?string $slug = null): void
 {
     $db = get_db();
     $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+    if (!function_exists('revision_snapshot')) {
+        require_once __DIR__ . '/revisions.php';
+    }
+    if (function_exists('revision_snapshot')) {
+        $current = $db->prepare('SELECT data FROM content_entries WHERE id = ? LIMIT 1');
+        $current->execute([$id]);
+        $old = $current->fetchColumn();
+        if ($old !== false && $old !== $json) {
+            revision_snapshot($id);
+        }
+    }
+
     if ($slug !== null && entry_slug_supported()) {
         $stmt = $db->prepare('UPDATE content_entries SET data = ?, status = ?, slug = ? WHERE id = ?');
         $stmt->execute([$json, $status, $slug !== '' ? $slug : null, $id]);
