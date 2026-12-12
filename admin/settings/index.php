@@ -31,6 +31,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $form['site_description'] = sanitize_text($_POST['site_description'] ?? '');
     $form['site_timezone'] = sanitize_text($_POST['site_timezone'] ?? 'Asia/Jakarta');
     $form['api_path'] = strtolower(trim(sanitize_text($_POST['api_path'] ?? 'api/v1')));
+    $form['preview_base_url'] = trim(sanitize_text($_POST['preview_base_url'] ?? ''));
+    $form['preview_ttl'] = (string) max(60, min(604800, (int) ($_POST['preview_ttl'] ?? 3600)));
     $form['update_url'] = trim(sanitize_text($_POST['update_url'] ?? ''));
     $delete_favicon = !empty($_POST['delete_favicon']);
     $has_file = !empty($_FILES['favicon']['name']);
@@ -56,6 +58,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors['update_url'] = 'URL manifest pembaruan tidak valid (harus http/https).';
     }
 
+    if ($form['preview_base_url'] !== '') {
+        $scheme = strtolower((string) parse_url($form['preview_base_url'], PHP_URL_SCHEME));
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            $errors['preview_base_url'] = 'URL preview harus diawali http:// atau https://.';
+        }
+    }
+
     if ($has_file) {
         $upload = handle_upload($_FILES['favicon'], true, (int) $user['id']);
         if ($upload['ok']) {
@@ -74,7 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     // Hanya simpan key milik halaman ini (jangan menimpa key Media).
-    $general_keys = ['site_title', 'site_tagline', 'site_description', 'site_favicon', 'site_timezone', 'api_path', 'update_url'];
+    $general_keys = ['site_title', 'site_tagline', 'site_description', 'site_favicon', 'site_timezone', 'api_path', 'preview_base_url', 'preview_ttl', 'update_url'];
     if ($errors === []) {
         foreach ($general_keys as $key) {
             if (array_key_exists($key, $form)) {
@@ -121,6 +130,18 @@ admin_header('Pengaturan Umum', 'settings');
       <label for="api_path">Path REST API</label>
       <input type="text" id="api_path" name="api_path" value="<?= e($form['api_path']) ?>" placeholder="api/v1">
       <small class="hint">Prefix endpoint API — contoh: <code>content-api</code> → <code><?= e(BASE_URL . '/' . ltrim($form['api_path'], '/')) ?></code>. Mengubahnya membuat URL API lama tidak berlaku (frontend perlu diperbarui). Catatan: ini lapisan obscurity — otentikasi sesungguhnya tetap API key / JWT.</small>
+    </div>
+  </div>
+  <div class="grid-2">
+    <div class="form-group">
+      <label for="preview_base_url">URL Preview Frontend</label>
+      <input type="url" id="preview_base_url" name="preview_base_url" value="<?= e($form['preview_base_url']) ?>" placeholder="https://situs.test/preview">
+      <small class="hint">Halaman preview di frontend yang menerima <code>?token=…&amp;type=…&amp;id=…</code>. Kosongkan untuk menyembunyikan tombol Preview.</small>
+    </div>
+    <div class="form-group">
+      <label for="preview_ttl">Masa Berlaku Token Preview (detik)</label>
+      <input type="number" id="preview_ttl" name="preview_ttl" value="<?= e($form['preview_ttl']) ?>" min="60" max="604800" step="60">
+      <small class="hint">Default 3600 (1 jam). Token hanya membuka satu entri dan tidak pernah membuka Trash.</small>
     </div>
   </div>
   <div class="form-group">

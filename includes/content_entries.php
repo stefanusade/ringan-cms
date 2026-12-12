@@ -8,6 +8,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/content_types.php';
 require_once __DIR__ . '/validation.php';
+require_once __DIR__ . '/slug.php';
 
 function entry_statuses(): array
 {
@@ -25,6 +26,25 @@ function entry_filter_statuses(): array
 function entry_is_trashed(array $entry): bool
 {
     return (string) ($entry['status'] ?? '') === 'trash';
+}
+
+/**
+ * Apakah kolom slug sudah ada (migrasi 012 diterapkan)?
+ * Guard ini menjaga instalasi lama tetap jalan sebelum migrasi dijalankan.
+ */
+function entry_slug_supported(): bool
+{
+    static $supported = null;
+    if ($supported !== null) {
+        return $supported;
+    }
+    try {
+        $stmt = get_db()->query("SHOW COLUMNS FROM content_entries LIKE 'slug'");
+        $supported = $stmt->fetch() !== false;
+    } catch (Throwable $e) {
+        $supported = false;
+    }
+    return $supported;
 }
 
 /**
@@ -131,26 +151,47 @@ function get_entry_for_content_type(int $id, int $content_type_id): ?array
     return $row ?: null;
 }
 
-function create_entry(int $content_type_id, array $data, string $status, ?int $created_by = null): int
+function create_entry(int $content_type_id, array $data, string $status, ?int $created_by = null, ?string $slug = null): int
 {
     $db = get_db();
-    $stmt = $db->prepare(
-        'INSERT INTO content_entries (content_type_id, status, data, created_by) VALUES (?, ?, ?, ?)'
-    );
-    $stmt->execute([
-        $content_type_id,
-        $status,
-        json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        $created_by,
-    ]);
+    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if (entry_slug_supported()) {
+        $stmt = $db->prepare(
+            'INSERT INTO content_entries (content_type_id, status, slug, data, created_by) VALUES (?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([$content_type_id, $status, $slug !== '' ? $slug : null, $json, $created_by]);
+    } else {
+        $stmt = $db->prepare(
+            'INSERT INTO content_entries (content_type_id, status, data, created_by) VALUES (?, ?, ?, ?)'
+        );
+        $stmt->execute([$content_type_id, $status, $json, $created_by]);
+    }
     return (int) $db->lastInsertId();
 }
 
-function update_entry(int $id, array $data, string $status): void
+/**
+ * Perbarui entri. $slug === null → slug lama dipertahankan (stabilitas URL);
+ * $slug === '' → slug dikosongkan (NULL).
+ */
+function update_entry(int $id, array $data, string $status, ?string $slug = null): void
 {
     $db = get_db();
+    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($slug !== null && entry_slug_supported()) {
+        $stmt = $db->prepare('UPDATE content_entries SET data = ?, status = ?, slug = ? WHERE id = ?');
+        $stmt->execute([$json, $status, $slug !== '' ? $slug : null, $id]);
+        return;
+    }
     $stmt = $db->prepare('UPDATE content_entries SET data = ?, status = ? WHERE id = ?');
-    $stmt->execute([json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $status, $id]);
+    $stmt->execute([$json, $status, $id]);
+}
+
+/**
+ * Ambil entri berdasarkan slug di dalam content type tertentu (anti-IDOR).
+ */
+function get_entry_by_slug(int $content_type_id, string $slug): ?array
+{
+    return entry_slug_resolve($content_type_id, $slug);
 }
 
 function delete_entry(int $id): void

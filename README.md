@@ -257,12 +257,74 @@ curl -H "X-API-Key: rcm_xxx" "https://cms.example.com/api/v1/posts/profile"
 # List entri yang difilter per term
 curl -H "X-API-Key: rcm_xxx" "https://cms.example.com/api/v1/posts?tax=category&term=berita"
 
+# Detail berdasarkan slug (URL stabil, aman untuk getStaticPaths)
+curl -H "X-API-Key: rcm_xxx" "https://cms.example.com/api/v1/posts/slug/cara-membuat-astro"
+
+# Pratinjau entri draft dengan token bertanda tangan
+curl -H "X-API-Key: rcm_xxx" \
+  "https://cms.example.com/api/v1/posts/12?preview=<token>"
+
 # Unggah media (gambar/file) — untuk form frontend
 curl -X POST -H "X-API-Key: rcm_xxx" \
   -F "file=@/path/foto.jpg" \
   -F "kind=image" \
   "https://cms.example.com/api/v1/media"
 ```
+
+### Slug entri
+
+- Kolom `slug` unik **per content type**; payload detail & list menyertakan `slug`
+  (`null` bila belum ada). Sumber slug diatur di **Content Types → Edit →
+  Sumber Slug** (default: field teks pertama).
+- Slug dibuat otomatis dari judul saat entri pertama kali disimpan. Duplikat
+  diberi sufiks `-2`, `-3`, … (tidak menolak simpan).
+- **Mengubah judul tidak mengubah slug** — URL adalah kontrak. Ubah slug hanya
+  lewat field Slug di form entri (atau key `slug` di body API).
+- Endpoint: `GET /api/v1/{content_type}/slug/{slug}` → `200` atau `404`.
+  Pencarian selalu dibatasi `content_type_id` (anti-IDOR lintas content type).
+- Entri lama di-backfill sekali:
+  ```bash
+  php bin/backfill_slugs.php
+  php bin/backfill_slugs.php --content-type=posts
+  ```
+- Entri tanpa slug tetap dapat diakses lewat ID numerik.
+
+### Isolasi draft & preview
+
+| Key / token | Entri `published` | Entri `draft`/`archived` |
+|---|:--:|:--:|
+| API key scope `read` | 200 | **404** (kecuali membawa preview token valid) |
+| API key scope `read_write` | 200 | 200 |
+| JWT (editor/superadmin) | 200 | 200 |
+| Trash | selalu 404 | selalu 404 |
+
+- `?status=draft` (atau status lain) dengan key `read` → `403 forbidden`.
+  Detail non-published dengan key `read` → `404 not_found` (bukan `403`, agar
+  keberadaan entri tidak bocor).
+- **Preview token**: HMAC-SHA256 bertanda tangan, tanpa kolom database.
+  Dikirim lewat header `X-Preview-Token` **atau** query `?preview=<token>`
+  (query dipakai karena halaman preview frontend sering hanya menerima URL).
+  Masa berlaku `PREVIEW_TTL` (env) atau Settings → `preview_ttl` (default 3600
+  detik, maks 7 hari). Token hanya membuka **satu** entri dan tidak pernah
+  membuka Trash.
+- Admin menampilkan tombol **Preview** dan **Copy tautan preview** bila
+  Settings → **URL Preview Frontend** diisi. Format tautan:
+  `{preview_base_url}?token=…&type={slug}&id={id}`.
+- Verifikasi token di frontend **wajib server-side** (token adalah bearer
+  secret; jangan taruh di client bundle). Contoh Astro:
+
+  ```js
+  // src/pages/preview.astro  (SSR, bukan output statis)
+  const { token, type, id } = Astro.url.searchParams;
+  const res = await fetch(`${CMS}/api/v1/${type}/${id}?preview=${token}`, {
+    headers: { 'X-API-Key': process.env.CMS_READ_KEY },
+  });
+  if (!res.ok) return new Response('Preview tidak valid', { status: res.status });
+  const { data } = await res.json();
+  ```
+
+- Error preview: `401 preview_expired` (token kedaluwarsa),
+  `401 preview_invalid` (tanda tangan salah / token milik entri lain).
 
 ### Format respons
 
@@ -298,7 +360,8 @@ curl -X POST -H "X-API-Key: rcm_xxx" \
 - **CORS:** isi `CORS_ORIGINS` di `.env` (dipisah koma) untuk whitelist origin.
   Tidak ada `Access-Control-Allow-Origin: *`.
 - **List params:** `page`, `per_page` (≤100), `status`, `sort`
-  (`id|created_at|updated_at`), `order` (`asc|desc`).
+  (`id|created_at|updated_at`), `order` (`asc|desc`). `status` selain
+  `published` hanya untuk key `read_write` / JWT.
 
 ## Keamanan (ringkasan)
 

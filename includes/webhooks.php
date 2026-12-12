@@ -218,7 +218,11 @@ function webhook_send_payload(
     ]);
     $body = @file_get_contents($url, false, $context);
     $code = 0;
-    if (isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', (string) $http_response_header[0], $m)) {
+    $response_headers = function_exists('http_get_last_response_headers')
+        ? http_get_last_response_headers()
+        : ($http_response_header ?? null);
+    if (is_array($response_headers) && isset($response_headers[0])
+        && preg_match('#\s(\d{3})\s#', (string) $response_headers[0], $m)) {
         $code = (int) $m[1];
     }
     return [

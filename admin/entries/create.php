@@ -15,6 +15,7 @@ require_once APP_ROOT . '/includes/permissions.php';
 require_once APP_ROOT . '/includes/response.php';
 require_once APP_ROOT . '/includes/content_types.php';
 require_once APP_ROOT . '/includes/content_entries.php';
+require_once APP_ROOT . '/includes/slug.php';
 require_once APP_ROOT . '/includes/render.php';
 require_once APP_ROOT . '/includes/upload.php';
 require_once APP_ROOT . '/includes/audit_log.php';
@@ -42,6 +43,7 @@ $entry_term_ids = [];
 $errors = [];
 $form_data = [];
 $form_status = 'draft';
+$form_slug = '';
 $upload_errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -57,6 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!in_array($form_status, entry_statuses(), true)) {
         $form_status = 'draft';
     }
+    $form_slug = sanitize_text($_POST['slug'] ?? '');
 
     $payload = [];
     foreach ($fields as $field) {
@@ -150,7 +153,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $term_ids_by_tax = collect_entry_terms_from_post($taxonomies, $_POST);
 
     if ($errors === []) {
-        $entry_id = create_entry($ct_id, $result['data'], $form_status, (int) $user['id']);
+        $slug = entry_slug_prepare($ct_id, $form_slug, $result['data'], $fields, $ct);
+        $entry_id = create_entry($ct_id, $result['data'], $form_status, (int) $user['id'], $slug);
         $all_term_ids = [];
         foreach ($term_ids_by_tax as $ids) {
             $all_term_ids = array_merge($all_term_ids, $ids);
@@ -171,6 +175,18 @@ admin_header('Tambah Entri: ' . $ct['label'], 'entries');
 <form method="post" action="<?= e(admin_url('entries/create?content_type=' . $ct_id)) ?>" enctype="multipart/form-data" class="card">
   <?= csrf_field() ?>
   <?= render_errors($errors) ?>
+  <?php if (entry_slug_supported()): ?>
+    <?php $slug_source = entry_slug_source_field($ct, $fields); ?>
+    <div class="form-group">
+      <label for="slug">Slug (URL)</label>
+      <div class="slug-row">
+        <input type="text" id="slug" name="slug" value="<?= e($form_slug) ?>" placeholder="otomatis dari judul" maxlength="100"
+               data-slug-input data-slug-source="<?= $slug_source !== null ? 'field_' . e($slug_source['field_key']) : '' ?>">
+        <button type="button" class="btn btn-small" data-slug-generate>Dari judul</button>
+      </div>
+      <small class="hint">Kosongkan untuk otomatis. Hanya huruf kecil, angka, dan tanda hubung. Duplikat otomatis diberi sufiks <code>-2</code>.</small>
+    </div>
+  <?php endif; ?>
   <?php foreach ($fields as $field): ?>
     <?php $value = $form_data[$field['field_key']] ?? null; ?>
     <div class="form-group">

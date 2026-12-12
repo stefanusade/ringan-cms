@@ -663,6 +663,7 @@ function zip_import_run_batch(array &$state, array $fields, array $user, int $li
     }
 
     $ct_id = (int) $state['ct_id'];
+    $ct = get_content_type($ct_id);
     $profile = is_array($state['profile'] ?? null) ? $state['profile'] : [];
     $options = is_array($state['options'] ?? null) ? $state['options'] : [];
     $entries = is_array($manifest['entries'] ?? null) ? $manifest['entries'] : [];
@@ -751,7 +752,8 @@ function zip_import_run_batch(array &$state, array $fields, array $user, int $li
                 $entry_id = $existing;
                 $results['updated'][] = ['title' => $label, 'id' => $entry_id];
             } else {
-                $entry_id = create_entry($ct_id, $data, $status, (int) $user['id']);
+                $slug = entry_slug_prepare($ct_id, '', $data, $decorated, $ct ?? []);
+                $entry_id = create_entry($ct_id, $data, $status, (int) $user['id'], $slug);
                 if ($source_id !== '') {
                     wp_import_ref_save($site_key, $source_id, $ct_id, $entry_id);
                 }

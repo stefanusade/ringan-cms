@@ -11,6 +11,8 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__, 2) . '/includes/content_types.php';
 require_once dirname(__DIR__, 2) . '/includes/content_entries.php';
+require_once dirname(__DIR__, 2) . '/includes/slug.php';
+require_once dirname(__DIR__, 2) . '/includes/preview.php';
 require_once dirname(__DIR__, 2) . '/includes/upload.php';
 require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
 require_once dirname(__DIR__, 2) . '/includes/taxonomies.php';
@@ -83,14 +85,76 @@ $is_write = ($auth['type'] ?? '') === 'jwt'
 
 function api_entry_payload(array $entry): array
 {
+    $slug = (string) ($entry['slug'] ?? '');
     return [
         'id' => (int) $entry['id'],
+        'slug' => $slug !== '' ? $slug : null,
         'status' => $entry['status'],
         'created_at' => $entry['created_at'],
         'updated_at' => $entry['updated_at'],
         'fields' => decode_entry_data($entry),
         'terms' => entry_terms_map((int) $entry['id']),
     ];
+}
+
+/**
+ * API key read_write dan semua JWT boleh membaca semua status.
+ */
+function api_scope_can_read_all(array $auth): bool
+{
+    if (($auth['type'] ?? '') === 'jwt') {
+        return true;
+    }
+    return ($auth['api_key']['scope'] ?? '') === 'read_write';
+}
+
+/**
+ * Isolasi status: key `read` hanya boleh melihat entri published.
+ */
+function api_can_read_entry(array $entry, array $auth): bool
+{
+    if (api_scope_can_read_all($auth)) {
+        return true;
+    }
+    return (string) ($entry['status'] ?? '') === 'published';
+}
+
+function api_preview_token(): string
+{
+    $token = $_GET['preview'] ?? ($_SERVER['HTTP_X_PREVIEW_TOKEN'] ?? '');
+    return is_string($token) ? trim($token) : '';
+}
+
+/**
+ * Kirim satu entri ke klien setelah memeriksa status, Trash, dan token preview.
+ * Draft tanpa preview token → 404 (bukan 403) agar keberadaannya tidak bocor.
+ */
+function api_serve_entry(array $entry, array $auth): void
+{
+    if (entry_is_trashed($entry)) {
+        json_error('not_found', 'Entry tidak ditemukan.', 404);
+    }
+
+    if (!api_can_read_entry($entry, $auth)) {
+        $token = api_preview_token();
+        if ($token === '') {
+            json_error('not_found', 'Entry tidak ditemukan.', 404);
+        }
+        $check = preview_token_check($token, (int) $entry['id']);
+        if ($check === 'expired') {
+            json_error('preview_expired', 'Token preview sudah kedaluwarsa.', 401);
+        }
+        if ($check !== 'ok') {
+            json_error('preview_invalid', 'Token preview tidak valid untuk entri ini.', 401);
+        }
+    }
+
+    $payload = api_entry_payload($entry);
+    json_response([
+        'success' => true,
+        'data' => $payload,
+        'meta' => ['slug' => $payload['slug']],
+    ]);
 }
 
 function api_read_body(): array
@@ -185,14 +249,22 @@ function api_prepare_payload(array $body, array $fields): array
     return $payload;
 }
 
-function handle_api_get(array $ct, ?int $id): void
+function handle_api_get(array $ct, ?int $id, ?string $slug_lookup, array $auth): void
 {
-    if ($id !== null) {
-        $entry = get_entry_for_content_type($id, (int) $ct['id']);
-        if ($entry === null || entry_is_trashed($entry)) {
+    if ($slug_lookup !== null) {
+        $entry = $slug_lookup !== '' ? get_entry_by_slug((int) $ct['id'], $slug_lookup) : null;
+        if ($entry === null) {
             json_error('not_found', 'Entry tidak ditemukan.', 404);
         }
-        json_response(['success' => true, 'data' => api_entry_payload($entry)]);
+        api_serve_entry($entry, $auth);
+    }
+
+    if ($id !== null) {
+        $entry = get_entry_for_content_type($id, (int) $ct['id']);
+        if ($entry === null) {
+            json_error('not_found', 'Entry tidak ditemukan.', 404);
+        }
+        api_serve_entry($entry, $auth);
     }
 
     $page = max(1, (int) ($_GET['page'] ?? 1));
@@ -200,6 +272,10 @@ function handle_api_get(array $ct, ?int $id): void
     $status = (string) ($_GET['status'] ?? 'published');
     if ($status !== '' && !in_array($status, entry_statuses(), true)) {
         json_error('validation_error', 'Status tidak valid.', 400);
+    }
+    // Key `read` hanya boleh melihat published. Meminta status lain = 403.
+    if (!api_scope_can_read_all($auth) && $status !== 'published') {
+        json_error('forbidden', 'API key read hanya dapat membaca entri published.', 403);
     }
     $sort = (string) ($_GET['sort'] ?? 'created_at');
     $order = strtoupper((string) ($_GET['order'] ?? 'DESC'));
@@ -246,15 +322,22 @@ function handle_api_post(array $ct): void
     }
 
     $all_term_ids = api_resolve_terms($body, $ct);
+    $slug = entry_slug_prepare(
+        (int) $ct['id'],
+        (string) ($body['slug'] ?? ''),
+        $result['data'],
+        $fields,
+        $ct
+    );
 
     // created_by = NULL bila dibuat via API key (bukan user login) — kolom FK nullable.
-    $entry_id = create_entry((int) $ct['id'], $result['data'], $status, $GLOBALS['api_user_id'] ?? null);
+    $entry_id = create_entry((int) $ct['id'], $result['data'], $status, $GLOBALS['api_user_id'] ?? null, $slug);
     set_entry_terms($entry_id, $all_term_ids);
     log_audit('api_create_entry', 'content_entries', (string) $entry_id, $GLOBALS['api_user_id'] ?? null);
     if ($status === 'published') {
         webhook_queue_event('entry.published', $ct, $entry_id, null, ['status' => 'published', 'via' => 'api']);
     }
-    json_response(['success' => true, 'data' => ['id' => $entry_id]], 201);
+    json_response(['success' => true, 'data' => ['id' => $entry_id, 'slug' => $slug]], 201);
 }
 
 function handle_api_put(array $ct, ?int $id, bool $partial): void
@@ -291,7 +374,13 @@ function handle_api_put(array $ct, ?int $id, bool $partial): void
         }
     }
 
-    update_entry($id, $clean, $status);
+    // Slug hanya berubah bila klien mengirim key `slug` (URL stabil).
+    $slug_arg = null;
+    if (array_key_exists('slug', $body)) {
+        $slug_arg = entry_slug_prepare((int) $ct['id'], (string) $body['slug'], $clean, $fields, $ct, $id);
+    }
+
+    update_entry($id, $clean, $status, $slug_arg);
     if (array_key_exists('terms', $body)) {
         set_entry_terms($id, api_resolve_terms($body, $ct));
     }
@@ -333,7 +422,7 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 switch ($method) {
     case 'GET':
-        handle_api_get($ct, $id);
+        handle_api_get($ct, $id, $slug_lookup, $auth);
         break;
     case 'POST':
         if (!$is_write) {

@@ -17,6 +17,8 @@ require_once APP_ROOT . '/includes/auth.php';
 require_once APP_ROOT . '/includes/permissions.php';
 require_once APP_ROOT . '/includes/content_types.php';
 require_once APP_ROOT . '/includes/content_entries.php';
+require_once APP_ROOT . '/includes/slug.php';
+require_once APP_ROOT . '/includes/preview.php';
 require_once APP_ROOT . '/includes/taxonomies.php';
 require_once APP_ROOT . '/includes/render.php';
 require_once APP_ROOT . '/admin/partials/header.php';
@@ -128,9 +130,14 @@ if ($result['items'] === []) {
         $entry_id = (int) $entry['id'];
         $is_trash = entry_is_trashed($entry);
         $entry_data = decode_entry_data($entry);
+        $preview_url = preview_url_for($entry, $ct);
+        $entry_slug = trim((string) ($entry['slug'] ?? ''));
         $actions = '';
         if ($can_write) {
             if (!$is_trash) {
+                if ($preview_url !== '') {
+                    $actions .= '<a class="btn btn-small" href="' . e($preview_url) . '" target="_blank" rel="noopener">Preview</a> ';
+                }
                 if ($can_quick_edit) {
                     $actions .= '<button type="button" class="btn btn-small" data-quick-edit-toggle="entry-' . $entry_id . '"'
                         . ' aria-expanded="false" aria-controls="entry-' . $entry_id . '">Quick Edit</button> ';
@@ -151,7 +158,9 @@ if ($result['items'] === []) {
             echo '<td class="col-check"><input type="checkbox" name="ids[]" value="' . $entry_id . '" aria-label="Pilih entri #' . $entry_id . '"></td>';
         }
         echo '<td>#' . $entry_id . '</td>'
-            . '<td>' . entry_preview($entry, $fields) . '</td>'
+            . '<td>' . entry_preview($entry, $fields)
+            . ($entry_slug !== '' ? '<br><code class="muted">/' . e($entry_slug) . '</code>' : '')
+            . '</td>'
             . '<td>' . status_badge($entry['status']) . '</td>'
             . '<td>' . e($entry['updated_at']) . '</td>'
             . '<td class="actions">' . $actions . '</td></tr>';

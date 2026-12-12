@@ -102,6 +102,37 @@ function delete_content_type(int $id): void
     $stmt->execute([$id]);
 }
 
+/**
+ * Apakah kolom slug_source sudah ada (migrasi 012 diterapkan)?
+ */
+function content_type_slug_source_supported(): bool
+{
+    static $supported = null;
+    if ($supported !== null) {
+        return $supported;
+    }
+    try {
+        $stmt = get_db()->query("SHOW COLUMNS FROM content_types LIKE 'slug_source'");
+        $supported = $stmt->fetch() !== false;
+    } catch (Throwable $e) {
+        $supported = false;
+    }
+    return $supported;
+}
+
+/**
+ * Atur field sumber slug untuk content type (null/kosong = field teks pertama).
+ */
+function update_content_type_slug_source(int $id, ?string $source): void
+{
+    if (!content_type_slug_source_supported()) {
+        return;
+    }
+    $source = $source !== null ? trim($source) : '';
+    $stmt = get_db()->prepare('UPDATE content_types SET slug_source = ? WHERE id = ?');
+    $stmt->execute([$source !== '' ? $source : null, $id]);
+}
+
 /* ===== Fields ===== */
 
 function get_fields(int $content_type_id): array

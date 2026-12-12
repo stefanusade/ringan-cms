@@ -29,6 +29,26 @@
       });
     }
 
+    // Slug entri: tombol "Dari judul" mengisi slug dari field sumber
+    var slugInput = document.querySelector('[data-slug-input]');
+    var slugButton = document.querySelector('[data-slug-generate]');
+    if (slugInput && slugButton) {
+      var makeSlug = function (value) {
+        return String(value).toLowerCase()
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .substring(0, 100);
+      };
+      slugButton.addEventListener('click', function () {
+        var srcId = slugInput.dataset.slugSource || '';
+        var src = srcId ? document.getElementById(srcId) : null;
+        if (!src) { return; }
+        slugInput.value = makeSlug(src.value || '');
+        slugInput.focus();
+      });
+    }
+
     // Toggle kotak restriksi content type di form API key
     var allTypes = document.getElementById('all_types');
     if (allTypes) {

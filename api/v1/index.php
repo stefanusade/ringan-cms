@@ -48,18 +48,21 @@ if ($slug === 'site') {
 
 $taxonomies_request = false;
 $profile_request = false;
+$slug_lookup = null;
 if (isset($segments[1])) {
     if ($segments[1] === 'taxonomies' && count($segments) === 2) {
         $taxonomies_request = true;
     } elseif ($segments[1] === 'profile' && count($segments) === 2) {
         $profile_request = true;
+    } elseif ($segments[1] === 'slug' && count($segments) === 3) {
+        $slug_lookup = rawurldecode($segments[2]);
     } elseif (!ctype_digit($segments[1])) {
         json_error('not_found', 'Endpoint tidak ditemukan.', 404);
     } else {
         $id = (int) $segments[1];
     }
 }
-if (count($segments) > 2) {
+if (count($segments) > 2 && $slug_lookup === null) {
     json_error('not_found', 'Endpoint tidak ditemukan.', 404);
 }
 

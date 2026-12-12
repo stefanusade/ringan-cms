@@ -17,6 +17,9 @@ const SETTINGS_DEFAULTS = [
     'site_favicon' => '',
     'site_timezone' => 'Asia/Jakarta',
     'api_path' => 'api/v1',
+    // Preview entri draft: URL frontend + masa berlaku token (detik).
+    'preview_base_url' => '',
+    'preview_ttl' => '3600',
     // Default: GitHub Releases project ini. Bisa diganti manifest kustom atau
     // dikosongkan untuk menonaktifkan. Repo harus publik & release punya .zip.
     'update_url' => 'https://api.github.com/repos/stefanusade/ringan-cms/releases/latest',
