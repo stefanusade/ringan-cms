@@ -229,6 +229,9 @@ a:hover { text-decoration: underline; }
 }
 .checkbox-inline { display: flex !important; align-items: center; gap: 8px; font-weight: 400 !important; cursor: pointer; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.filter-bar .filter-actions { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.filter-bar .filter-actions .btn { margin: 0; }
 .slug-row { display: flex; align-items: center; gap: 8px; }
 .slug-row input[type="text"] { flex: 1; }
 .revision-change { font-size: 0.82rem; margin-bottom: 2px; }
@@ -274,7 +277,7 @@ a:hover { text-decoration: underline; }
 .login-brand span { color: var(--primary); }
 
 @media (max-width: 640px) {
-  .grid-2 { grid-template-columns: 1fr; }
+  .grid-2, .grid-3 { grid-template-columns: 1fr; }
   .nav-item { padding: 6px 8px; font-size: 0.8rem; }
 }
 

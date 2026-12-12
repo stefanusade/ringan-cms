@@ -84,6 +84,7 @@ function admin_menu_items(array $user, string $active = ''): array
                 ['label' => 'Media', 'url' => admin_url('settings/media'), 'active' => $active === 'settings-media'],
                 ['label' => 'Webhooks', 'url' => admin_url('settings/webhooks'), 'active' => $active === 'settings-webhooks'],
                 ['label' => 'Backup', 'url' => admin_url('settings/backup'), 'active' => $active === 'settings-backup'],
+                ['label' => 'Audit Log', 'url' => admin_url('audit'), 'active' => $active === 'audit'],
                 ['label' => 'API Keys', 'url' => admin_url('api-keys'), 'active' => $active === 'api-keys'],
             ],
         ];
