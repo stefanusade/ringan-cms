@@ -352,6 +352,28 @@ function apply_package(string $src, string $dest): int
     return $count;
 }
 
+/**
+ * Error "sudah ada" saat migrasi dijalankan ulang.
+ *
+ * Runner ini mengeksekusi SEMUA file migrasi setiap kali update (tanpa tabel
+ * pelacak), jadi ALTER TABLE yang sudah pernah diterapkan wajar gagal dengan
+ * "duplicate column". Itu bukan kegagalan — tandai sebagai dilewati agar
+ * halaman Updates tidak menakut-nakuti user dengan error yang tidak nyata.
+ */
+function migration_error_is_benign(Throwable $e): bool
+{
+    $errno = 0;
+    if ($e instanceof PDOException && is_array($e->errorInfo ?? null)) {
+        $errno = (int) ($e->errorInfo[1] ?? 0);
+    }
+    if ($errno === 0) {
+        return false;
+    }
+    // 1050 tabel sudah ada, 1060 kolom sudah ada, 1061 nama key sudah ada,
+    // 1091 drop kolom/key yang tidak ada, 1826 nama foreign key sudah ada.
+    return in_array($errno, [1050, 1060, 1061, 1091, 1826], true);
+}
+
 function run_pending_migrations(): array
 {
     $results = [];
@@ -367,6 +389,7 @@ function run_pending_migrations(): array
         $sql = preg_replace('#/\*.*?\*/#s', '', (string) $sql);
         $statements = array_filter(array_map('trim', explode(';', (string) $sql)));
         $ok = true;
+        $skipped = false;
         foreach ($statements as $stmt) {
             if ($stmt === '') {
                 continue;
@@ -374,13 +397,17 @@ function run_pending_migrations(): array
             try {
                 get_db()->exec($stmt);
             } catch (Throwable $e) {
+                if (migration_error_is_benign($e)) {
+                    $skipped = true;
+                    continue;
+                }
                 $ok = false;
                 $results[] = ['file' => basename($file), 'ok' => false, 'error' => $e->getMessage()];
                 break;
             }
         }
         if ($ok) {
-            $results[] = ['file' => basename($file), 'ok' => true];
+            $results[] = ['file' => basename($file), 'ok' => true, 'skipped' => $skipped];
         }
     }
     return $results;

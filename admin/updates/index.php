@@ -59,7 +59,18 @@ admin_header('Pembaruan', 'updates');
     <h2 class="section-title">Hasil Migrasi Database</h2>
     <table class="table"><thead><tr><th>File</th><th>Status</th></tr></thead><tbody>
     <?php foreach ($result['migrations'] as $m): ?>
-      <tr><td><?= e($m['file']) ?></td><td><?= $m['ok'] ? '<span class="check-ok">OK</span>' : '<span class="check-bad">' . e($m['error']) . '</span>' ?></td></tr>
+      <tr>
+        <td><?= e($m['file']) ?></td>
+        <td>
+          <?php if (!$m['ok']): ?>
+            <span class="check-bad"><?= e($m['error']) ?></span>
+          <?php elseif (!empty($m['skipped'])): ?>
+            <span class="muted">sudah diterapkan (dilewati)</span>
+          <?php else: ?>
+            <span class="check-ok">OK</span>
+          <?php endif; ?>
+        </td>
+      </tr>
     <?php endforeach; ?>
     </tbody></table>
   <?php endif; ?>
