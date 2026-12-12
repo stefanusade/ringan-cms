@@ -93,7 +93,16 @@ function handle_upload(array $file, bool $image_only = false, ?int $uploaded_by 
         return ['ok' => false, 'error' => $finalize['error']];
     }
     $size = is_file($full_path) ? (int) filesize($full_path) : (int) ($file['size'] ?? 0);
-    media_register($relative, (string) ($file['name'] ?? $name), $mime, $size, $uploaded_by);
+    media_register(
+        $relative,
+        (string) ($file['name'] ?? $name),
+        $mime,
+        $size,
+        $uploaded_by,
+        null,
+        $finalize['width'] ?? null,
+        $finalize['height'] ?? null
+    );
     return ['ok' => true, 'path' => $relative, 'mime' => $mime];
 }
 
@@ -164,7 +173,16 @@ function save_binary_upload(
     if (pathinfo($original_name, PATHINFO_EXTENSION) === '') {
         $original_name .= '.' . $ext;
     }
-    media_register($relative, $original_name, $real_mime, $size, $uploaded_by);
+    media_register(
+        $relative,
+        $original_name,
+        $real_mime,
+        $size,
+        $uploaded_by,
+        null,
+        $finalize['width'] ?? null,
+        $finalize['height'] ?? null
+    );
     return ['ok' => true, 'path' => $relative, 'mime' => $real_mime];
 }
 
@@ -277,7 +295,6 @@ function compress_image_file(string $full_path, string $mime): void
                 imagesavealpha($dst, true);
             }
             imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
-            imagedestroy($src);
             $src = $dst;
             $resized = true;
         }
@@ -296,17 +313,29 @@ function compress_image_file(string $full_path, string $mime): void
             }
             break;
     }
-    imagedestroy($src);
 }
 
 /**
  * Pasca-proses media tersimpan: kompresi (gambar) + offload S3/R2 bila aktif.
- * @return array{ok:bool,error?:string}
+ *
+ * Dimensi diambil SETELAH kompresi/resize dan SEBELUM file lokal dihapus oleh
+ * offload, supaya width/height yang disimpan adalah ukuran final.
+ *
+ * @return array{ok:bool,error?:string,width?:?int,height?:?int}
  */
 function finalize_uploaded_media(string $full_path, string $relative_path, string $mime, bool $is_image): array
 {
     if ($is_image && media_compress_enabled()) {
         compress_image_file($full_path, $mime);
+    }
+    $width = null;
+    $height = null;
+    if ($is_image && is_file($full_path)) {
+        $info = @getimagesize($full_path);
+        if (is_array($info) && ($info[0] ?? 0) > 0 && ($info[1] ?? 0) > 0) {
+            $width = (int) $info[0];
+            $height = (int) $info[1];
+        }
     }
     if (media_offload_active()) {
         $res = s3_put_object($relative_path, $full_path, $mime);
@@ -317,5 +346,5 @@ function finalize_uploaded_media(string $full_path, string $relative_path, strin
             @unlink($full_path);
         }
     }
-    return ['ok' => true];
+    return ['ok' => true, 'width' => $width, 'height' => $height];
 }

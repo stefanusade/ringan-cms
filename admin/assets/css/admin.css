@@ -230,6 +230,9 @@ a:hover { text-decoration: underline; }
 .checkbox-inline { display: flex !important; align-items: center; gap: 8px; font-weight: 400 !important; cursor: pointer; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.media-alt-form { display: flex; gap: 6px; margin: 6px 0; }
+.media-alt-form input[type="text"] { flex: 1; min-width: 0; font-size: 0.78rem; padding: 4px 6px; }
+.media-usage { display: inline-block; margin: 4px 0; font-size: 0.72rem; }
 .filter-bar .filter-actions { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
 .filter-bar .filter-actions .btn { margin: 0; }
 .slug-row { display: flex; align-items: center; gap: 8px; }

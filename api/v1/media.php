@@ -46,13 +46,18 @@ if (!$upload['ok']) {
 $path = (string) $upload['path'];
 log_audit('api_upload_media', 'media', null, $GLOBALS['api_user_id'] ?? null);
 
+$media = media_get_by_path($path);
+
 json_response([
     'success' => true,
     'data' => [
         'path' => $path,
-        'url' => BASE_URL . '/files/' . ltrim($path, '/'),
+        'url' => media_url($path),
         'mime' => (string) ($upload['mime'] ?? ''),
         'name' => basename((string) ($_FILES['file']['name'] ?? $path)),
         'size' => (int) ($_FILES['file']['size'] ?? 0),
+        'alt' => (string) ($media['alt_text'] ?? ''),
+        'width' => isset($media['width']) ? (int) $media['width'] : null,
+        'height' => isset($media['height']) ? (int) $media['height'] : null,
     ],
 ], 201);

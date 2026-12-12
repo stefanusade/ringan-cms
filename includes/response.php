@@ -42,7 +42,16 @@ function redirect_admin(string $path = ''): void
 
 function log_error(string $message, string $context = 'app'): void
 {
-    $line = sprintf("[%s] [%s] %s%s", date('Y-m-d H:i:s'), $context, $message, PHP_EOL);
+    // X-Request-Id ikut dicatat supaya user bisa melaporkan satu baris yang bisa dicari.
+    $request_id = (string) ($GLOBALS['api_request_id'] ?? '');
+    $line = sprintf(
+        "[%s] [%s]%s %s%s",
+        date('Y-m-d H:i:s'),
+        $context,
+        $request_id !== '' ? ' [req:' . $request_id . ']' : '',
+        $message,
+        PHP_EOL
+    );
     @file_put_contents(LOG_DIR . '/app.log', $line, FILE_APPEND | LOCK_EX);
 }
 

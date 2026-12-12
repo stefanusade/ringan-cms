@@ -30,6 +30,9 @@ $can_manage = can_manage_media($user);
 
 $errors = [];
 $q = sanitize_text($_GET['q'] ?? '');
+$pending_delete = null;
+$pending_usage = [];
+$pending_usage_count = 0;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     require_csrf();
@@ -39,16 +42,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $action = sanitize_text($_POST['action'] ?? '');
 
+    if ($action === 'save_alt') {
+        $mid = (int) ($_POST['media_id'] ?? 0);
+        $item = get_media_item($mid);
+        if ($item !== null) {
+            media_update_alt($mid, sanitize_text($_POST['alt_text'] ?? ''));
+            log_audit('update_media_alt', 'media', (string) $mid, (int) $user['id']);
+            flash_set('success', 'Alt text disimpan.');
+        }
+        redirect_admin('media' . ($q !== '' ? '?q=' . urlencode($q) : '') . '#media-' . $mid);
+    }
+
     if ($action === 'delete_media') {
         $mid = (int) ($_POST['media_id'] ?? 0);
         $item = get_media_item($mid);
         if ($item !== null) {
-            // delete_upload() menghapus file fisik (termasuk offload) + baris media.
-            delete_upload((string) $item['path']);
-            log_audit('delete_media', 'media', (string) $mid, (int) $user['id']);
-            flash_set('success', 'Media dihapus.');
+            $usage_count = media_usage_count((string) $item['path']);
+            // Masih dipakai & belum dikonfirmasi ulang → tampilkan peringatan,
+            // jangan hapus. Form "tetap hapus" mengirim force=1.
+            if ($usage_count > 0 && empty($_POST['force'])) {
+                $pending_delete = $item;
+                $pending_usage_count = $usage_count;
+                $pending_usage = media_usage((string) $item['path'], 10);
+            } else {
+                // delete_upload() menghapus file fisik (termasuk offload) + baris media.
+                delete_upload((string) $item['path']);
+                log_audit('delete_media', 'media', (string) $mid, (int) $user['id']);
+                flash_set('success', $usage_count > 0
+                    ? 'Media dihapus (masih dipakai di ' . $usage_count . ' entri — periksa tautannya).'
+                    : 'Media dihapus.');
+                redirect_admin('media' . ($q !== '' ? '?q=' . urlencode($q) : ''));
+            }
+        } else {
+            redirect_admin('media' . ($q !== '' ? '?q=' . urlencode($q) : ''));
         }
-        redirect_admin('media' . ($q !== '' ? '?q=' . urlencode($q) : ''));
     }
 
     if ($action === 'upload') {
@@ -95,9 +122,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $page = max(1, (int) ($_GET['page'] ?? 1));
 $result = get_media_items($page, 24, $q);
+$usage_counts = [];
+foreach ($result['items'] as $item) {
+    $usage_counts[(int) $item['id']] = media_usage_count((string) $item['path']);
+}
 
 admin_header('Media', 'media');
 ?>
+
+<?php if ($pending_delete !== null): ?>
+<div class="card">
+  <h2 class="section-title">Media Masih Dipakai (<?= (int) $pending_usage_count ?> entri)</h2>
+  <div class="alert alert-error">
+    <strong><?= e((string) $pending_delete['original_name']) ?></strong> masih dipakai. Menghapus file akan
+    membuat gambar/berkas di entri berikut menjadi rusak.
+  </div>
+  <ul>
+    <?php foreach ($pending_usage as $used): ?>
+      <li>
+        <a href="<?= e(admin_url('entries/edit?content_type=' . (int) $used['content_type_id'] . '&id=' . (int) $used['id'])) ?>">
+          <?= e((string) $used['content_type_label']) ?> #<?= (int) $used['id'] ?>
+        </a>
+        <span class="muted">(<?= e((string) $used['status']) ?>)</span>
+      </li>
+    <?php endforeach; ?>
+    <?php if ($pending_usage_count > count($pending_usage)): ?>
+      <li class="muted">… dan <?= (int) ($pending_usage_count - count($pending_usage)) ?> entri lain.</li>
+    <?php endif; ?>
+  </ul>
+  <div class="page-actions">
+    <form method="post" action="<?= e(admin_url('media')) ?>" class="inline-form">
+      <?= csrf_field() ?>
+      <input type="hidden" name="action" value="delete_media">
+      <input type="hidden" name="media_id" value="<?= (int) $pending_delete['id'] ?>">
+      <input type="hidden" name="force" value="1">
+      <button type="submit" class="btn btn-danger" data-confirm="Tetap hapus media ini? Entri yang memakainya akan menunjuk file yang tidak ada.">Tetap Hapus</button>
+    </form>
+    <a class="btn" href="<?= e(admin_url('media')) ?>">Batal</a>
+  </div>
+</div>
+<?php endif; ?>
 <?php if ($can_manage): ?>
 <div class="card">
   <h2 class="section-title">Unggah Media</h2>
@@ -157,10 +221,24 @@ admin_header('Media', 'media');
           <?= $m['created_at'] !== '' ? ' · ' . e((string) $m['created_at']) : '' ?>
           <?= !empty($m['uploader']) ? ' · @' . e((string) $m['uploader']) : '' ?>
         </div>
+        <?php $used = $usage_counts[(int) $m['id']] ?? 0; ?>
+        <?php if ($used > 0): ?>
+          <div class="media-usage badge scheduled">dipakai <?= (int) $used ?>×</div>
+        <?php endif; ?>
+        <?php if ($can_manage): ?>
+          <form method="post" action="<?= e(admin_url('media')) ?>" class="inline-form media-alt-form">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="save_alt">
+            <input type="hidden" name="media_id" value="<?= (int) $m['id'] ?>">
+            <input type="text" name="alt_text" value="<?= e((string) ($m['alt_text'] ?? '')) ?>"
+                   placeholder="Alt text (untuk aksesibilitas)" maxlength="255" aria-label="Alt text <?= e((string) $m['original_name']) ?>">
+            <button type="submit" class="btn btn-small">Simpan Alt</button>
+          </form>
+        <?php endif; ?>
         <div class="media-actions">
           <button type="button" class="btn btn-small" data-copy="<?= e($url) ?>">Copy URL</button>
           <?php if ($can_manage): ?>
-            <form method="post" action="<?= e(admin_url('media')) ?>" data-confirm="Hapus media ini? File akan dihapus permanen." class="inline-form">
+            <form method="post" action="<?= e(admin_url('media')) ?>" data-confirm="<?= $used > 0 ? 'Media ini masih dipakai di ' . (int) $used . ' entri. Lanjutkan?' : 'Hapus media ini? File akan dihapus permanen.' ?>" class="inline-form">
               <?= csrf_field() ?>
               <input type="hidden" name="action" value="delete_media">
               <input type="hidden" name="media_id" value="<?= (int) $m['id'] ?>">

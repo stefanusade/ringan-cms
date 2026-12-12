@@ -18,6 +18,9 @@ require_once dirname(__DIR__, 2) . '/includes/upload.php';
 require_once dirname(__DIR__, 2) . '/includes/audit_log.php';
 require_once dirname(__DIR__, 2) . '/includes/taxonomies.php';
 require_once dirname(__DIR__, 2) . '/includes/webhooks.php';
+require_once dirname(__DIR__, 2) . '/includes/api_query.php';
+require_once dirname(__DIR__, 2) . '/includes/media.php';
+require_once dirname(__DIR__, 2) . '/includes/idempotency.php';
 
 $ct = get_content_type_by_slug($slug);
 if ($ct === null || !(int) $ct['is_api_enabled']) {
@@ -100,6 +103,62 @@ function api_entry_payload(array $entry): array
 }
 
 /**
+ * Lampirkan metadata media (path, url, alt, width, height) untuk field
+ * image/file/gallery — satu query untuk semua item, bukan N+1.
+ *
+ * Nilai field tetap path string (kontrak lama), metadata ada di `media`.
+ *
+ * @param array<int,array> $items payload entri
+ * @param array<int,array> $fields definisi field
+ * @return array<int,array>
+ */
+function api_attach_media(array $items, array $fields): array
+{
+    if ($items === []) {
+        return $items;
+    }
+    $keys = [];
+    foreach ($fields as $field) {
+        if (in_array((string) $field['field_type'], ['image', 'file', 'gallery'], true)) {
+            $keys[] = (string) $field['field_key'];
+        }
+    }
+    if ($keys === []) {
+        return $items;
+    }
+
+    $paths = [];
+    foreach ($items as $item) {
+        foreach ($keys as $key) {
+            foreach ((array) ($item['fields'][$key] ?? []) as $value) {
+                if (is_string($value) && $value !== '') {
+                    $paths[] = $value;
+                }
+            }
+        }
+    }
+    $map = media_meta_map($paths);
+    if ($map === []) {
+        return $items;
+    }
+
+    foreach ($items as $index => $item) {
+        $own = [];
+        foreach ($keys as $key) {
+            foreach ((array) ($item['fields'][$key] ?? []) as $value) {
+                if (is_string($value) && isset($map[$value])) {
+                    $own[$value] = $map[$value];
+                }
+            }
+        }
+        if ($own !== []) {
+            $items[$index]['media'] = $own;
+        }
+    }
+    return $items;
+}
+
+/**
  * API key read_write dan semua JWT boleh membaca semua status.
  */
 function api_scope_can_read_all(array $auth): bool
@@ -130,8 +189,11 @@ function api_preview_token(): string
 /**
  * Kirim satu entri ke klien setelah memeriksa status, Trash, dan token preview.
  * Draft tanpa preview token → 404 (bukan 403) agar keberadaannya tidak bocor.
+ *
+ * @param array<string,mixed> $query hasil api_query_parse (untuk fields/embed)
+ * @param array<int,array>    $fields definisi field content type
  */
-function api_serve_entry(array $entry, array $auth): void
+function api_serve_entry(array $entry, array $auth, array $query = [], array $fields = []): void
 {
     if (entry_is_trashed($entry)) {
         json_error('not_found', 'Entry tidak ditemukan.', 404);
@@ -152,10 +214,19 @@ function api_serve_entry(array $entry, array $auth): void
     }
 
     $payload = api_entry_payload($entry);
+    if ($fields !== []) {
+        $payload = api_attach_media([$payload], $fields)[0];
+    }
+    if ($query !== [] && $fields !== []) {
+        $payload = api_query_apply($payload, $query, $fields);
+    }
     json_response([
         'success' => true,
         'data' => $payload,
-        'meta' => ['slug' => $payload['slug']],
+        'meta' => [
+            'slug' => api_entry_payload($entry)['slug'],
+            'server_time' => gmdate('c'),
+        ],
     ]);
 }
 
@@ -278,12 +349,15 @@ function api_prepare_payload(array $body, array $fields): array
 
 function handle_api_get(array $ct, ?int $id, ?string $slug_lookup, array $auth): void
 {
+    $fields = get_fields((int) $ct['id']);
+    $query = api_query_parse($_GET, $fields);
+
     if ($slug_lookup !== null) {
         $entry = $slug_lookup !== '' ? get_entry_by_slug((int) $ct['id'], $slug_lookup) : null;
         if ($entry === null) {
             json_error('not_found', 'Entry tidak ditemukan.', 404);
         }
-        api_serve_entry($entry, $auth);
+        api_serve_entry($entry, $auth, $query, $fields);
     }
 
     if ($id !== null) {
@@ -291,11 +365,9 @@ function handle_api_get(array $ct, ?int $id, ?string $slug_lookup, array $auth):
         if ($entry === null) {
             json_error('not_found', 'Entry tidak ditemukan.', 404);
         }
-        api_serve_entry($entry, $auth);
+        api_serve_entry($entry, $auth, $query, $fields);
     }
 
-    $page = max(1, (int) ($_GET['page'] ?? 1));
-    $per_page = min(100, max(1, (int) ($_GET['per_page'] ?? 20)));
     $status = (string) ($_GET['status'] ?? 'published');
     if ($status !== '' && !in_array($status, entry_statuses(), true)) {
         json_error('validation_error', 'Status tidak valid.', 400);
@@ -304,9 +376,6 @@ function handle_api_get(array $ct, ?int $id, ?string $slug_lookup, array $auth):
     if (!api_scope_can_read_all($auth) && $status !== 'published') {
         json_error('forbidden', 'API key read hanya dapat membaca entri published.', 403);
     }
-    $sort = (string) ($_GET['sort'] ?? 'created_at');
-    $order = strtoupper((string) ($_GET['order'] ?? 'DESC'));
-
     $filter_taxonomy_id = null;
     $filter_term_slug = null;
     if (isset($_GET['tax']) && isset($_GET['term'])) {
@@ -318,8 +387,27 @@ function handle_api_get(array $ct, ?int $id, ?string $slug_lookup, array $auth):
         $filter_term_slug = sanitize_text((string) $_GET['term']);
     }
 
-    $result = get_entries((int) $ct['id'], $status, $page, $per_page, $sort, $order, $filter_taxonomy_id, $filter_term_slug);
+    $result = get_entries(
+        (int) $ct['id'],
+        $status,
+        (int) $query['page'],
+        (int) $query['per_page'],
+        'created_at',
+        'DESC',
+        $filter_taxonomy_id,
+        $filter_term_slug,
+        $query
+    );
     $items = array_map('api_entry_payload', $result['items']);
+    $items = api_attach_media($items, $fields);
+    $items = api_embed_relations($items, $query['embed'], $fields);
+    if ($query['fields'] !== null) {
+        $field_keys = array_keys(api_query_field_map($fields));
+        $items = array_map(
+            static fn(array $item): array => api_shape_fields($item, $query['fields'], $field_keys),
+            $items
+        );
+    }
 
     json_response([
         'success' => true,
@@ -329,12 +417,24 @@ function handle_api_get(array $ct, ?int $id, ?string $slug_lookup, array $auth):
             'page' => $result['page'],
             'per_page' => $result['per_page'],
             'total_pages' => $result['total_pages'],
+            'server_time' => gmdate('c'),
         ],
     ]);
 }
 
 function handle_api_post(array $ct): void
 {
+    // Idempotency-Key: retry POST yang sama dalam 24 jam mengembalikan id yang
+    // sama (HTTP 200), bukan membuat entri ganda.
+    $idem_key = idempotency_request_key();
+    if ($idem_key !== null) {
+        $existing = idempotency_lookup($idem_key, (int) $ct['id']);
+        if ($existing !== null) {
+            header('Idempotency-Replayed: true');
+            json_response(['success' => true, 'data' => ['id' => (int) $existing['entry_id']]], 200);
+        }
+    }
+
     $fields = get_fields((int) $ct['id']);
     $body = api_read_body();
     $payload = api_prepare_payload($body, $fields);
@@ -364,6 +464,9 @@ function handle_api_post(array $ct): void
         set_entry_publish_at($entry_id, $status === 'draft' ? $publish_at : null);
     }
     set_entry_terms($entry_id, $all_term_ids);
+    if ($idem_key !== null) {
+        idempotency_store($idem_key, (int) $ct['id'], $entry_id);
+    }
     log_audit('api_create_entry', 'content_entries', (string) $entry_id, $GLOBALS['api_user_id'] ?? null);
     if ($status === 'published') {
         webhook_queue_event('entry.published', $ct, $entry_id, null, ['status' => 'published', 'via' => 'api']);

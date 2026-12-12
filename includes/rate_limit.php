@@ -59,6 +59,47 @@ function api_rate_limited(?int $api_key_id): bool
     return ((int) $stmt->fetchColumn()) >= API_RATE_LIMIT;
 }
 
+/**
+ * Status kuota untuk header X-RateLimit-*.
+ *
+ * `reset` = detik sampai jendela paling tua kedaluwarsa (Retry-After).
+ *
+ * @return array{limit:int,remaining:int,reset:int,used:int}
+ */
+function api_rate_status(?int $api_key_id): array
+{
+    $db = get_db();
+    if ($api_key_id !== null) {
+        $stmt = $db->prepare(
+            'SELECT COUNT(*), MIN(requested_at) FROM api_rate_log
+             WHERE api_key_id = ? AND requested_at > (NOW() - INTERVAL ? SECOND)'
+        );
+        $stmt->execute([$api_key_id, API_RATE_WINDOW]);
+    } else {
+        $stmt = $db->prepare(
+            'SELECT COUNT(*), MIN(requested_at) FROM api_rate_log
+             WHERE api_key_id IS NULL AND ip_address = ? AND requested_at > (NOW() - INTERVAL ? SECOND)'
+        );
+        $stmt->execute([client_ip(), API_RATE_WINDOW]);
+    }
+    $row = $stmt->fetch(PDO::FETCH_NUM) ?: [0, null];
+    $used = (int) $row[0];
+    $oldest = $row[1] ?? null;
+
+    $reset = API_RATE_WINDOW;
+    if ($oldest !== null) {
+        $age = max(0, time() - (int) strtotime((string) $oldest));
+        $reset = max(1, API_RATE_WINDOW - $age);
+    }
+
+    return [
+        'limit' => API_RATE_LIMIT,
+        'remaining' => max(0, API_RATE_LIMIT - $used),
+        'reset' => $reset,
+        'used' => $used,
+    ];
+}
+
 function record_api_request(?int $api_key_id): void
 {
     $db = get_db();

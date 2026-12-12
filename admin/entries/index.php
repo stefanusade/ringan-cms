@@ -61,8 +61,10 @@ if (($status === 'trash' && !$trash_supported) || (!$can_write && $status === 't
     $status = '';
 }
 $page = max(1, (int) ($_GET['page'] ?? 1));
-$result = get_entries($ct_id, $status, $page, 20);
 $fields = get_fields($ct_id);
+$q = sanitize_text($_GET['q'] ?? '');
+$search_query = $q !== '' ? api_query_for_search($q, $fields) : [];
+$result = get_entries($ct_id, $status, $page, 20, 'created_at', 'DESC', null, null, $search_query);
 $counts = count_entries_by_status($ct_id);
 $all_count = (int) ($counts['draft'] ?? 0) + (int) ($counts['published'] ?? 0) + (int) ($counts['archived'] ?? 0);
 
@@ -85,13 +87,23 @@ if ($can_write) {
 }
 
 echo '<p class="muted">Content Type: <strong>' . e($ct['label']) . '</strong> (<code>' . e($ct['slug']) . '</code>)</p>';
+echo '<div class="page-actions">';
 if ($can_write) {
-    echo '<div class="page-actions"><a class="btn btn-primary" href="' . e(admin_url('entries/create?content_type=' . $ct_id)) . '">+ Tambah Entri</a></div>';
+    echo '<a class="btn btn-primary" href="' . e(admin_url('entries/create?content_type=' . $ct_id)) . '">+ Tambah Entri</a>';
 }
+echo '<form method="get" action="' . e(admin_url('entries')) . '" class="inline-form">'
+    . '<input type="hidden" name="content_type" value="' . $ct_id . '">'
+    . '<input type="hidden" name="status" value="' . e($status) . '">'
+    . '<input type="text" name="q" value="' . e($q) . '" placeholder="Cari entri..." maxlength="200">'
+    . '<button type="submit" class="btn btn-small">Cari</button>';
+if ($q !== '') {
+    echo '<a class="btn btn-small" href="' . e(admin_url('entries?content_type=' . $ct_id . ($status !== '' ? '&status=' . $status : ''))) . '">Reset</a>';
+}
+echo '</form></div>';
 
 echo '<nav class="tabs">';
 foreach ($tabs as $key => $tab) {
-    $url = admin_url('entries?content_type=' . $ct_id . ($key !== '' ? '&status=' . $key : ''));
+    $url = admin_url('entries?content_type=' . $ct_id . ($key !== '' ? '&status=' . $key : '') . ($q !== '' ? '&q=' . urlencode($q) : ''));
     echo '<a class="tab' . ($status === $key ? ' active' : '') . '" href="' . e($url) . '">'
         . e($tab['label']) . ' <span class="tab-count">' . (int) $tab['count'] . '</span></a>';
 }
@@ -119,7 +131,9 @@ if ($bulk_open) {
 }
 
 if ($result['items'] === []) {
-    echo '<p class="muted">Tidak ada entri pada tab ini.</p>';
+    echo $q !== ''
+        ? '<p class="muted">Tidak ada entri yang cocok dengan pencarian "' . e($q) . '".</p>'
+        : '<p class="muted">Tidak ada entri pada tab ini.</p>';
 } else {
     echo '<table class="table"><thead><tr>';
     if ($can_write) {
@@ -253,7 +267,12 @@ if ($can_quick_edit) {
 }
 
 if ($result['items'] !== []) {
-    echo render_pagination(admin_url('entries'), $result['page'], $result['total_pages'], ['content_type' => $ct_id, 'status' => $status]);
+    echo render_pagination(
+        admin_url('entries'),
+        $result['page'],
+        $result['total_pages'],
+        array_filter(['content_type' => $ct_id, 'status' => $status, 'q' => $q], static fn($v): bool => $v !== '')
+    );
 }
 
 // Form tersembunyi untuk aksi per baris (tombol memakai atribut form=...).

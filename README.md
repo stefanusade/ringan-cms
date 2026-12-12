@@ -113,6 +113,30 @@ stat -c%s /tmp/ringan-cms.tar.gz       # harus < 1000000
   upload + offload media ke R2/S3-compatible (Settings → Media).
 - **Login API (JWT)** opsional via `POST /api/v1/auth`.
 - **Pagination wajib** pada list endpoint (maks `per_page=100`).
+- **URL stabil** — setiap entri punya `slug` unik per content type yang dibuat
+  sekali dan tidak berubah saat judul diedit; detail bisa diambil lewat
+  `GET /api/v1/{slug}/slug/{slug}`. Lihat [Slug entri](#slug-entri).
+- **Isolasi draft** — API key scope `read` hanya melihat entri `published`;
+  draft/arsip tidak bocor (404), preview memakai token HMAC. Lihat
+  [Isolasi draft & preview](#isolasi-draft--preview).
+- **Revisi entri** — snapshot otomatis setiap update, halaman riwayat dengan
+  diff field, dan restore satu klik (retensi `revision_limit`, default 20).
+- **Backup & restore** — **Settings → Backup**: dump SQL+gzip murni PHP,
+  unduh, hapus, dan restore dengan validasi penuh + safety backup otomatis.
+- **Jadwal terbit & cron** — field `publish_at` + satu worker CLI
+  `bin/cron.php` (terbit terjadwal, purge Trash, trim revisi, backup harian).
+  Lihat [Cron & pekerjaan periodik](#cron--pekerjaan-periodik).
+- **Audit log** — halaman read-only (filter aksi/user/tanggal) + ekspor CSV
+  yang aman dari CSV injection.
+- **2FA TOTP & reset password tanpa SMTP** — lihat
+  [Keamanan akun](#keamanan-akun-2fa--reset-password).
+- **Query API produksi** — `filter[...]`, `sort=field:...`, `q`, `fields`,
+  `embed`, `updated_since` (incremental build). Lihat
+  [Query API](#query-api-filter-sort-pencarian-embed).
+- **Kontrak API profesional** — `Idempotency-Key` pada POST, header
+  `X-RateLimit-*`, `X-Request-Id`, dan `GET /api/v1/health` untuk monitoring.
+- **Metadata media** — `alt`, `width`, `height`, dan peringatan "dipakai n×"
+  sebelum menghapus file.
 
 ## Persyaratan
 
@@ -200,7 +224,9 @@ server {
 ```
 config/       env loader + konstanta + koneksi PDO (get_db())
 includes/     auth, validation, response, rate_limit, audit_log,
-              permissions, upload, content_types, content_entries, render
+              permissions, upload, media, content_types, content_entries,
+              api_query, idempotency, revisions, backup, scheduler, totp,
+              password_reset, render
 admin/        halaman dashboard (hanya diakses via front controller)
 api/v1/       REST API (bootstrap, router, handler content type, auth JWT)
 public/       webroot: index.php (front controller) + .htaccess
@@ -326,6 +352,76 @@ curl -X POST -H "X-API-Key: rcm_xxx" \
 - Error preview: `401 preview_expired` (token kedaluwarsa),
   `401 preview_invalid` (tanda tangan salah / token milik entri lain).
 
+### Query API (filter, sort, pencarian, embed)
+
+Semua parameter opsional — tanpa parameter, respons sama seperti versi lama.
+
+| Parameter | Contoh | Catatan |
+|---|---|---|
+| `embed` | `?embed=penulis,kategori` | Field `relation` di-resolve jadi objek ringkas; **satu query per relasi** untuk semua item (bukan N+1). Hasil di `relations[field]`, nilai di `fields` tetap ID. |
+| `updated_since` | `?updated_since=2026-12-01T00:00:00Z` | Untuk incremental build. `meta.server_time` dikembalikan untuk dipakai sebagai `updated_since` berikutnya. |
+| `filter[field]` | `?filter[kota]=Bandung` | Hanya field yang terdefinisi; key tak dikenal → `400`. Operator: `eq` (default), `ne`, `gt`, `gte`, `lt`, `lte`, `like` — bentuk array: `?filter[harga][gte]=100`. |
+| `sort` | `?sort=field:tanggal&order=desc` | `id`, `created_at`, `updated_at`, atau `field:<field_key>`. Field `number` diurut numerik, bukan leksikal. |
+| `q` | `?q=astro` | `LIKE` pada maksimal 3 field teks pertama (bukan full-text engine). `%` dan `_` dari user di-escape. |
+| `fields` | `?fields=id,slug,title` | Sparse fieldset. `id` selalu ikut; field custom masuk ke `fields`, kolom inti tetap di level atas. |
+| `page` / `per_page` / `status` | — | Seperti sebelumnya; `per_page` maks 100. |
+
+Keamanan: key filter **tidak pernah** masuk string SQL — key dicari dulu di
+definisi field, lalu path JSON dikirim sebagai parameter
+`JSON_EXTRACT(ce.data, ?)`.
+
+```bash
+# Incremental build: hanya yang berubah sejak build terakhir
+curl -H "X-API-Key: rcm_xxx" \
+  "https://cms.example.com/api/v1/posts?updated_since=2026-12-01T00:00:00Z&per_page=100"
+
+# Filter + urut numerik + sparse fieldset
+curl -H "X-API-Key: rcm_xxx" \
+  "https://cms.example.com/api/v1/produk?filter[kota]=Bandung&sort=field:harga&order=asc&fields=id,slug,nama,harga"
+
+# Relasi di-resolve sekali jalan
+curl -H "X-API-Key: rcm_xxx" \
+  "https://cms.example.com/api/v1/posts?embed=penulis"
+```
+
+Contoh Astro `getStaticPaths`:
+
+```js
+// src/pages/blog/[slug].astro
+export async function getStaticPaths() {
+  const res = await fetch(`${import.meta.env.CMS_URL}/api/v1/posts?per_page=100&fields=id,slug`, {
+    headers: { 'X-API-Key': import.meta.env.CMS_READ_KEY },
+  });
+  const { data } = await res.json();
+  return data.map((post) => ({ params: { slug: post.slug }, props: { id: post.id } }));
+}
+```
+
+Admin **Entries** juga punya kotak pencarian `q` yang memakai mekanisme yang
+sama (maks 3 field teks pertama).
+
+### Idempotency, rate limit & health
+
+```bash
+# Retry aman: kirim Idempotency-Key (8–255 karakter). Key sama dalam 24 jam
+# mengembalikan id yang sama dengan HTTP 200 + header Idempotency-Replayed: true.
+curl -X POST -H "X-API-Key: rcm_xxx" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 7b0f1a2c-8f31-4f5e-9c1a-2d3e4f5a6b7c" \
+  -d '{"title":"Hello"}' \
+  "https://cms.example.com/api/v1/posts"
+
+# Monitoring (publik, tanpa API key). HTTP 503 + db:false bila DB mati.
+curl -i "https://cms.example.com/api/v1/health"
+```
+
+- Semua respons API membawa `X-RateLimit-Limit`, `X-RateLimit-Remaining`,
+  `X-RateLimit-Reset` (epoch detik), dan `Retry-After` saat `429`.
+- `X-Request-Id` diteruskan bila valid (`[A-Za-z0-9._-]{8,64}`) atau dibuat
+  otomatis; nilai yang sama dicatat di `storage/logs/app.log` (`[req:…]`)
+  sehingga user bisa melaporkan satu baris yang bisa dicari.
+- `GET /api/v1/health` → `{ status, version, db, queue_pending, server_time }`.
+  `queue_pending` = jumlah delivery webhook yang menunggu.
+
 ### Format respons
 
 ```json
@@ -344,23 +440,29 @@ curl -X POST -H "X-API-Key: rcm_xxx" \
 - **Upload via API:**
   - Endpoint **`POST /api/v1/media`** (`multipart/form-data`) untuk mengunggah
     file dari frontend. Field `file` (wajib), `kind` = `image` (khusus gambar)
-    atau `file` (default). Mengembalikan `{ path, url, mime, name, size }`
-    (`url` siap dipakai). Butuh API key scope `read_write` atau JWT
-    editor/superadmin — bukan endpoint publik.
+    atau `file` (default). Mengembalikan
+    `{ path, url, mime, name, size, alt, width, height }` (`url` siap dipakai).
+    Butuh API key scope `read_write` atau JWT editor/superadmin — bukan
+    endpoint publik.
   - Field `image`/`file` juga menerima path relatif hasil upload (mis.
     `2026/09/abc.png`) atau data URI `data:image/png;base64,....`.
   - File disimpan dengan nama acak & MIME diverifikasi via `finfo_file()`.
 - **Entri dari API key:** `created_by` diisi `NULL` (bukan user) — dapat
   dikosongkan karena kolomnya nullable, aman untuk pengiriman form publik.
 - **Rate limit:** per API key / per IP (default 120 req/60 detik, ubah lewat
-  `.env`). Login dibatasi 5 percobaan / 15 menit per IP+username.
+  `.env`). Header `X-RateLimit-*` dikirim di setiap respons dan `Retry-After`
+  pada `429`. Login dibatasi 5 percobaan / 15 menit per IP+username.
+- **Idempotency:** `POST` dengan header `Idempotency-Key` (8–255 karakter)
+  tidak membuat entri ganda saat di-retry; respons kedua `200` dengan `id` yang
+  sama + `Idempotency-Replayed: true`. Tanpa header, perilaku lama berlaku.
 - **Required field:** hanya dieksekusi saat `status` bukan `draft`. Simpan
   sebagai `draft` memperbolehkan field wajib kosong; publish/archive wajib
   lengkap.
 - **CORS:** isi `CORS_ORIGINS` di `.env` (dipisah koma) untuk whitelist origin.
   Tidak ada `Access-Control-Allow-Origin: *`.
-- **List params:** `page`, `per_page` (≤100), `status`, `sort`
-  (`id|created_at|updated_at`), `order` (`asc|desc`). `status` selain
+- **List params:** `page`, `per_page` (≤100), `status`, `sort`, `order`, plus
+  `filter[...]`, `q`, `fields`, `embed`, `updated_since` (lihat
+  [Query API](#query-api-filter-sort-pencarian-embed)). `status` selain
   `published` hanya untuk key `read_write` / JWT.
 
 ## Keamanan (ringkasan)
@@ -430,6 +532,16 @@ sebelum halaman lain bisa dibuka.
 - **Menu Media:** pustaka semua file yang diunggah (grid pratinjau, pencarian,
   hapus, copy URL, unggah langsung). File lama di `storage/uploads` yang belum
   tercatat dapat didaftarkan via tombol "Sinkron file lama".
+- **Metadata:** setiap gambar menyimpan `width`/`height` final (setelah resize)
+  dan `alt_text` yang diisi inline per kartu. Respons API media dan field
+  `image`/`file`/`gallery` membawa `{ path, url, alt, width, height }` — di
+  payload entri, metadata ada di objek `media` (key = path) supaya nilai field
+  tetap string path. Frontend bisa langsung menulis
+  `<img src={url} alt={alt} width={width} height={height}>` tanpa CLS.
+- **Peringatan pemakaian:** kartu media menampilkan badge "dipakai n×"
+  (dihitung dari `content_entries.data`, maks 10 entri ditampilkan). Menghapus
+  media yang masih dipakai menampilkan daftar entri + tombol **Tetap Hapus**,
+  bukan langsung menghapus.
 - **Editor rich text:** gambar bisa disisipkan dengan copy-paste (screenshot/file)
   atau drag & drop; gambar otomatis diunggah ke CMS lalu disimpan lokal (atau
   di-offload bila R2/S3 aktif).

@@ -184,6 +184,14 @@ function rate_log_cleanup(int $hours = 24): int
             log_error('Bersih log ' . $table . ' gagal: ' . $e->getMessage(), 'cron');
         }
     }
+    // Idempotency key hanya berlaku 24 jam; simpan 7 hari untuk diagnosis retry.
+    try {
+        $stmt = $db->prepare('DELETE FROM idempotency_keys WHERE created_at < ?');
+        $stmt->execute([date('Y-m-d H:i:s', time() - (7 * 86400))]);
+        $total += $stmt->rowCount();
+    } catch (Throwable $e) {
+        log_error('Bersih idempotency_keys gagal: ' . $e->getMessage(), 'cron');
+    }
     return $total;
 }
 

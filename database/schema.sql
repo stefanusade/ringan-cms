@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS content_entries (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_ce_ct_slug (content_type_id, slug),
   KEY idx_ce_ct_status (content_type_id, status),
+  KEY idx_ce_ct_updated (content_type_id, updated_at),
   KEY idx_ce_publish_due (status, publish_at),
   CONSTRAINT fk_ce_content_type FOREIGN KEY (content_type_id) REFERENCES content_types(id) ON DELETE CASCADE,
   CONSTRAINT fk_ce_created_by FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
@@ -191,8 +192,11 @@ CREATE TABLE IF NOT EXISTS media (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   path VARCHAR(255) NOT NULL,
   original_name VARCHAR(255) NOT NULL,
+  alt_text VARCHAR(255) NULL,
   mime VARCHAR(100) NOT NULL,
   size INT UNSIGNED NOT NULL DEFAULT 0,
+  width INT UNSIGNED NULL,
+  height INT UNSIGNED NULL,
   uploaded_by INT UNSIGNED NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_media_path (path),
@@ -243,4 +247,15 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
   delivered_at DATETIME NULL,
   KEY idx_wd_due (status, available_at),
   KEY idx_wd_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Idempotency-Key untuk POST API (retry aman, 24 jam).
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  key_hash CHAR(64) NOT NULL,
+  content_type_id INT UNSIGNED NOT NULL,
+  entry_id INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_idem_key (key_hash, content_type_id),
+  KEY idx_idem_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

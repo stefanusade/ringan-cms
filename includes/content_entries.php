@@ -9,6 +9,7 @@ require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/content_types.php';
 require_once __DIR__ . '/validation.php';
 require_once __DIR__ . '/slug.php';
+require_once __DIR__ . '/api_query.php';
 
 function entry_statuses(): array
 {
@@ -67,11 +68,18 @@ function entry_trash_supported(): bool
 }
 
 /**
+ * Daftar entri.
+ *
+ * `$query` opsional (hasil api_query_parse / api_query_for_search): filter JSON,
+ * pencarian q, updated_since, dan sort per field.
+ *
  * CATATAN KEAMANAN: bagian dinamis query ($where/$sort_col/$order_dir) hanya
  * berasal dari whitelist internal di bawah — TIDAK pernah dari input user.
  * Semua nilai user melewati prepared statement.
+ *
+ * @param array<string,mixed> $query
  */
-function get_entries(int $content_type_id, string $status = '', int $page = 1, int $per_page = 20, string $sort = 'created_at', string $order = 'DESC', ?int $filter_taxonomy_id = null, ?string $filter_term_slug = null): array
+function get_entries(int $content_type_id, string $status = '', int $page = 1, int $per_page = 20, string $sort = 'created_at', string $order = 'DESC', ?int $filter_taxonomy_id = null, ?string $filter_term_slug = null, array $query = []): array
 {
     $db = get_db();
     $per_page = max(1, min(100, $per_page));
@@ -105,15 +113,27 @@ function get_entries(int $content_type_id, string $status = '', int $page = 1, i
         $params[] = $filter_term_slug;
     }
 
+    // Filter/q/updated_since tambahan dari query API.
+    [$extra_where, $extra_params] = api_query_where($query);
+    $where .= $extra_where;
+    $params = array_merge($params, $extra_params);
+
     $stmt = $db->prepare("SELECT COUNT(*) FROM content_entries ce $where");
     $stmt->execute($params);
     $total = (int) $stmt->fetchColumn();
 
+    if (isset($query['sort'])) {
+        [$order_sql, $order_params] = api_query_order($query);
+    } else {
+        $order_sql = "ce.$sort_col $order_dir";
+        $order_params = [];
+    }
+
     $offset = ($page - 1) * $per_page;
     $stmt = $db->prepare(
-        "SELECT ce.* FROM content_entries ce $where ORDER BY ce.$sort_col $order_dir LIMIT $per_page OFFSET $offset"
+        "SELECT ce.* FROM content_entries ce $where ORDER BY $order_sql LIMIT $per_page OFFSET $offset"
     );
-    $stmt->execute($params);
+    $stmt->execute(array_merge($params, $order_params));
     $items = $stmt->fetchAll();
 
     return [
